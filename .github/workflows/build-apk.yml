@@ -23,15 +23,28 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Accept Android SDK licenses
+      - name: Install Android 36.1 SDK & Accept Licenses
         run: |
           set +o pipefail
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "Using Android SDK root: $SDK_ROOT"
+          mkdir -p "$SDK_ROOT/licenses"
+          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          yes | sdkmanager --sdk_root="$SDK_ROOT" --install "platforms;android-36.1" "build-tools;36.0.0" || \
+            yes | sdkmanager --sdk_root="$SDK_ROOT" --install "platforms;android-36" || true
+          if [ -d "$SDK_ROOT/platforms/android-36.1" ] && [ ! -e "$SDK_ROOT/platforms/android-36" ]; then
+            ln -s "$SDK_ROOT/platforms/android-36.1" "$SDK_ROOT/platforms/android-36"
+          fi
+          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/licenses"
 
-      - name: Prepare debug keystore
+      - name: Ensure Secrets fallback & Prepare debug keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
+          if [ ! -f .env.example ]; then
+            echo "Creating fallback .env.example"
+            touch .env.example
+          fi
           if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
@@ -52,10 +65,15 @@ jobs:
 
       - name: Assemble Debug APK
         id: assemble
-        run: gradle :app:assembleDebug --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
-
-      - name: Run Unit Tests
-        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+        run: |
+          set -o pipefail
+          if ! gradle :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace --console=plain -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/assemble.log; then
+            echo "### Assemble Debug APK Failed" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 60 /tmp/assemble.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Upload Debug APK
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
@@ -64,3 +82,14 @@ jobs:
           name: Expense-Manager-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Run Unit Tests
+        run: |
+          set -o pipefail
+          if ! gradle :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace --console=plain -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" 2>&1 | tee /tmp/test.log; then
+            echo "### Unit Tests Failed" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 60 /tmp/test.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

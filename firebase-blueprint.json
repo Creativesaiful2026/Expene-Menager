@@ -1,0 +1,267 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, preferences, and active family reference. PII such as email is restricted to the owning user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "activeFamilyId": { "type": "string" },
+        "language": { "type": "string", "enum": ["bn", "en"] },
+        "themeMode": { "type": "string", "enum": ["system", "light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "email", "language", "themeMode", "createdAt", "updatedAt"]
+    },
+    "FamilyInvite": {
+      "title": "FamilyInvite",
+      "description": "Single-lookup invite code mapping to a family group for join request verification.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "familyName": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "adminUids": { "type": "array" },
+        "active": { "type": "boolean" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "expiresAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "familyName", "createdBy", "adminUids", "active", "maxUses", "usedCount", "expiresAtMillis", "createdAt", "updatedAt"]
+    },
+    "Family": {
+      "title": "Family",
+      "description": "Family or personal workspace containing membership and admin lists.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "adminUids": { "type": "array" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerId", "inviteCode", "memberUids", "adminUids", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Non-PII family membership record with role.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "familyId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "memberUids": { "type": "array" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "familyId", "displayName", "role", "memberUids", "active", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Member request to join a family using an invite code, approved by a family admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "familyId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "familyId", "displayName", "inviteCode", "status", "adminUids", "createdAt", "updatedAt"]
+    },
+    "Account": {
+      "title": "Account",
+      "description": "Financial account (Cash, Bank, bKash, Nagad, etc.) with integer minor opening balance.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "name": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["cash", "bank", "bkash", "nagad", "card", "other"] },
+        "openingBalanceMinor": { "type": "integer" },
+        "currency": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["personal", "shared"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "name", "accountType", "openingBalanceMinor", "currency", "visibility", "active", "createdBy", "memberUids", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Stable-key expense or income category.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "key": { "type": "string" },
+        "name": { "type": "string" },
+        "categoryType": { "type": "string", "enum": ["expense", "income"] },
+        "iconKey": { "type": "string" },
+        "colorHex": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["personal", "shared"] },
+        "active": { "type": "boolean" },
+        "builtIn": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "key", "name", "categoryType", "iconKey", "colorHex", "visibility", "active", "builtIn", "createdBy", "memberUids", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "TransactionRecord": {
+      "title": "TransactionRecord",
+      "description": "Expense, income, or account-to-account transfer stored in integer minor units (paisa).",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "type": { "type": "string", "enum": ["expense", "income", "transfer"] },
+        "amountMinor": { "type": "integer" },
+        "currency": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "accountId": { "type": "string" },
+        "toAccountId": { "type": "string" },
+        "transferId": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "occurredAtMillis": { "type": "integer" },
+        "note": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["personal", "shared"] },
+        "deleted": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "type", "amountMinor", "currency", "categoryId", "accountId", "paymentMethod", "occurredAtMillis", "note", "visibility", "deleted", "createdBy", "updatedBy", "memberUids", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "Budget": {
+      "title": "Budget",
+      "description": "Monthly personal or shared spending budget per category or overall.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "limitMinor": { "type": "integer" },
+        "warningPercent": { "type": "integer" },
+        "visibility": { "type": "string", "enum": ["personal", "shared"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "categoryId", "monthKey", "limitMinor", "warningPercent", "visibility", "active", "createdBy", "memberUids", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "Savings target with accumulated contributions tracked separately from expenses.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "title": { "type": "string" },
+        "targetMinor": { "type": "integer" },
+        "savedMinor": { "type": "integer" },
+        "targetDateMillis": { "type": "integer" },
+        "accountId": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["personal", "shared"] },
+        "completed": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "title", "targetMinor", "savedMinor", "visibility", "completed", "deleted", "createdBy", "memberUids", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "DebtRecord": {
+      "title": "DebtRecord",
+      "description": "Lent or borrowed debt tracking with partial repayments tracked separately from income/expense.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "direction": { "type": "string", "enum": ["lent", "borrowed"] },
+        "personName": { "type": "string" },
+        "principalMinor": { "type": "integer" },
+        "paidMinor": { "type": "integer" },
+        "dueDateMillis": { "type": "integer" },
+        "note": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["personal", "shared"] },
+        "settled": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "direction", "personName", "principalMinor", "paidMinor", "note", "visibility", "settled", "deleted", "createdBy", "memberUids", "schemaVersion", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and app preferences."
+    },
+    "/familyInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/FamilyInvite" },
+      "description": "Invite code lookup documents for joining a family."
+    },
+    "/families/{familyId}": {
+      "schema": { "$ref": "#/entities/Family" },
+      "description": "Family group metadata and member/admin authorization lists."
+    },
+    "/families/{familyId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/FamilyMember" },
+      "description": "Family member roles and non-PII display info."
+    },
+    "/families/{familyId}/joinRequests/{requesterUid}": {
+      "schema": { "$ref": "#/entities/JoinRequest" },
+      "description": "Pending and processed family join requests."
+    },
+    "/families/{familyId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/Account" },
+      "description": "Accounts belonging to the user or shared with the family."
+    },
+    "/families/{familyId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Expense and income categories."
+    },
+    "/families/{familyId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/TransactionRecord" },
+      "description": "Personal and shared financial transactions."
+    },
+    "/families/{familyId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/Budget" },
+      "description": "Monthly category budgets."
+    },
+    "/families/{familyId}/savingsGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "Personal and shared savings goals."
+    },
+    "/families/{familyId}/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/DebtRecord" },
+      "description": "Lent and borrowed debt records."
+    }
+  }
+}

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Wallet body inside safe zone (27..81) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,36 C30,32.69 32.69,30 36,30 L70,30 C73.31,30 76,32.69 76,36 L76,42 L60,42 C55.58,42 52,45.58 52,50 L52,58 C52,62.42 55.58,66 60,66 L76,66 L76,72 C76,75.31 73.31,78 70,78 L36,78 C32.69,78 30,75.31 30,72 Z" />
+    <!-- Top card flap accent -->
+    <path
+        android:fillColor="#A7F3D0"
+        android:pathData="M35,28 L66,28 C68.21,28 70,29.79 70,32 L70,34 L35,34 Z" />
+    <!-- Wallet clasp pill -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M58,46 L76,46 C77.66,46 79,47.34 79,49 L79,59 C79,60.66 77.66,62 76,62 L58,62 C54.69,62 52,59.31 52,56 L52,52 C52,48.69 54.69,46 58,46 Z" />
+    <!-- Clasp dot -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M61,51 A3,3 0 1,0 61,57 A3,3 0 1,0 61,51 Z" />
+    <!-- Chart bars on wallet left -->
+    <path
+        android:fillColor="#0B6E4F"
+        android:pathData="M37,62 L41,62 L41,69 L37,69 Z M43,54 L47,54 L47,69 L43,69 Z" />
+</vector>

@@ -37,13 +37,21 @@ jobs:
           fi
           ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/licenses"
 
-      - name: Ensure Secrets fallback & Prepare debug keystore
+      - name: Ensure Secrets fallback & Prepare config and debug keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f .env.example ]; then
             echo "Creating fallback .env.example"
             touch .env.example
+          fi
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Restoring app/google-services.json from GitHub Secret..."
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is not present in repo or GOOGLE_SERVICES_JSON secret."
           fi
           if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore

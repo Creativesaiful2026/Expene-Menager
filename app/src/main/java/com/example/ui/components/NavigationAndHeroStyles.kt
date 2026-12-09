@@ -308,24 +308,26 @@ fun StyledHeroBalanceCard(
                         .drawBehind {
                             when (style) {
                                 HeroCardStyle.MIDNIGHT_GLASS -> {
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(primary.copy(alpha = 0.34f), Color.Transparent),
-                                            center = Offset(size.width * 0.86f, size.height * 0.14f),
-                                            radius = size.width * 0.48f
-                                        ),
-                                        radius = size.width * 0.48f,
-                                        center = Offset(size.width * 0.86f, size.height * 0.14f)
-                                    )
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(tertiary.copy(alpha = 0.22f), Color.Transparent),
-                                            center = Offset(size.width * 0.12f, size.height * 0.92f),
-                                            radius = size.width * 0.4f
-                                        ),
-                                        radius = size.width * 0.4f,
-                                        center = Offset(size.width * 0.12f, size.height * 0.92f)
-                                    )
+                                    if (size.minDimension > 1f) {
+                                        drawCircle(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(primary.copy(alpha = 0.34f), Color.Transparent),
+                                                center = Offset(size.width * 0.86f, size.height * 0.14f),
+                                                radius = (size.width * 0.48f).coerceAtLeast(1f)
+                                            ),
+                                            radius = size.width * 0.48f,
+                                            center = Offset(size.width * 0.86f, size.height * 0.14f)
+                                        )
+                                        drawCircle(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(tertiary.copy(alpha = 0.22f), Color.Transparent),
+                                                center = Offset(size.width * 0.12f, size.height * 0.92f),
+                                                radius = (size.width * 0.4f).coerceAtLeast(1f)
+                                            ),
+                                            radius = size.width * 0.4f,
+                                            center = Offset(size.width * 0.12f, size.height * 0.92f)
+                                        )
+                                    }
                                 }
                                 HeroCardStyle.AURORA_MESH -> {
                                     drawCircle(
@@ -340,15 +342,17 @@ fun StyledHeroBalanceCard(
                                     )
                                 }
                                 HeroCardStyle.ROYAL_GOLD -> {
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(Color(0xFFE2B957).copy(alpha = 0.20f), Color.Transparent),
-                                            center = Offset(size.width * 0.88f, size.height * 0.12f),
-                                            radius = size.width * 0.45f
-                                        ),
-                                        radius = size.width * 0.45f,
-                                        center = Offset(size.width * 0.88f, size.height * 0.12f)
-                                    )
+                                    if (size.minDimension > 1f) {
+                                        drawCircle(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(Color(0xFFE2B957).copy(alpha = 0.20f), Color.Transparent),
+                                                center = Offset(size.width * 0.88f, size.height * 0.12f),
+                                                radius = (size.width * 0.45f).coerceAtLeast(1f)
+                                            ),
+                                            radius = size.width * 0.45f,
+                                            center = Offset(size.width * 0.88f, size.height * 0.12f)
+                                        )
+                                    }
                                 }
                                 else -> {
                                     drawCircle(
@@ -1177,15 +1181,17 @@ private fun GradientUnderlineDock(
                     val barW = slotW * 0.52f
                     val barH = 4.dp.toPx()
 
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(primary.copy(alpha = 0.22f), Color.Transparent),
-                            center = Offset(centerX, size.height * 0.65f),
-                            radius = slotW * 0.6f
-                        ),
-                        radius = slotW * 0.6f,
-                        center = Offset(centerX, size.height * 0.65f)
-                    )
+                    if (slotW > 2f && size.height > 2f) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(primary.copy(alpha = 0.22f), Color.Transparent),
+                                center = Offset(centerX, size.height * 0.65f),
+                                radius = (slotW * 0.6f).coerceAtLeast(1f)
+                            ),
+                            radius = slotW * 0.6f,
+                            center = Offset(centerX, size.height * 0.65f)
+                        )
+                    }
                     drawRoundRect(
                         brush = Brush.horizontalGradient(
                             colors = listOf(primary, secondary),

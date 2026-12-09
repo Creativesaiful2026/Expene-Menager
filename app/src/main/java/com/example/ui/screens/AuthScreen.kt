@@ -19,7 +19,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,7 +89,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +98,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.LocalStrings
@@ -112,6 +111,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -174,7 +174,8 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
-        } catch (_: Exception) {
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             onUnauthenticated()
         }
     }
@@ -408,24 +409,26 @@ private fun OnboardingFeatureSlider(
             .fillMaxSize()
             .background(bgColor)
             .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(containerColor.copy(alpha = 0.72f), Color.Transparent),
-                        center = Offset(size.width * 0.85f, size.height * 0.12f),
-                        radius = size.width * 0.7f
-                    ),
-                    radius = size.width * 0.7f,
-                    center = Offset(size.width * 0.85f, size.height * 0.12f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(primaryColor.copy(alpha = 0.14f), Color.Transparent),
-                        center = Offset(size.width * 0.12f, size.height * 0.78f),
-                        radius = size.width * 0.65f
-                    ),
-                    radius = size.width * 0.65f,
-                    center = Offset(size.width * 0.12f, size.height * 0.78f)
-                )
+                if (size.minDimension > 1f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(containerColor.copy(alpha = 0.72f), Color.Transparent),
+                            center = Offset(size.width * 0.85f, size.height * 0.12f),
+                            radius = (size.width * 0.7f).coerceAtLeast(1f)
+                        ),
+                        radius = size.width * 0.7f,
+                        center = Offset(size.width * 0.85f, size.height * 0.12f)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(primaryColor.copy(alpha = 0.14f), Color.Transparent),
+                            center = Offset(size.width * 0.12f, size.height * 0.78f),
+                            radius = (size.width * 0.65f).coerceAtLeast(1f)
+                        ),
+                        radius = size.width * 0.65f,
+                        center = Offset(size.width * 0.12f, size.height * 0.78f)
+                    )
+                }
             }
             .safeDrawingPadding()
     ) {
@@ -502,8 +505,8 @@ private fun OnboardingFeatureSlider(
                             .fillMaxWidth()
                             .aspectRatio(4f / 3f)
                     ) {
-                        Image(
-                            painter = painterResource(id = slide.imageRes),
+                        AsyncImage(
+                            model = slide.imageRes,
                             contentDescription = slide.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -717,24 +720,26 @@ private fun RedesignedLoginPage(
                 )
             )
             .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF34D399).copy(alpha = 0.28f), Color.Transparent),
-                        center = Offset(size.width * 0.88f, size.height * 0.14f),
-                        radius = size.width * 0.55f
-                    ),
-                    radius = size.width * 0.55f,
-                    center = Offset(size.width * 0.88f, size.height * 0.14f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFFBBF24).copy(alpha = 0.16f), Color.Transparent),
-                        center = Offset(size.width * 0.12f, size.height * 0.28f),
-                        radius = size.width * 0.45f
-                    ),
-                    radius = size.width * 0.45f,
-                    center = Offset(size.width * 0.12f, size.height * 0.28f)
-                )
+                if (size.minDimension > 1f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF34D399).copy(alpha = 0.28f), Color.Transparent),
+                            center = Offset(size.width * 0.88f, size.height * 0.14f),
+                            radius = (size.width * 0.55f).coerceAtLeast(1f)
+                        ),
+                        radius = size.width * 0.55f,
+                        center = Offset(size.width * 0.88f, size.height * 0.14f)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFFFBBF24).copy(alpha = 0.16f), Color.Transparent),
+                            center = Offset(size.width * 0.12f, size.height * 0.28f),
+                            radius = (size.width * 0.45f).coerceAtLeast(1f)
+                        ),
+                        radius = size.width * 0.45f,
+                        center = Offset(size.width * 0.12f, size.height * 0.28f)
+                    )
+                }
             }
             .safeDrawingPadding()
     ) {

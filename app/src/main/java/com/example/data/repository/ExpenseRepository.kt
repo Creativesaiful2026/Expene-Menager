@@ -941,6 +941,59 @@ class ExpenseRepository(
         }
     }
 
+    suspend fun restoreTransactions(familyId: String, transactionIds: List<String>): Result<Int> {
+        val uniqueIds = transactionIds.filter { it.isNotBlank() }.distinct()
+        if (uniqueIds.isEmpty()) return Result.success(0)
+        val path = "families/$familyId/transactions"
+        return try {
+            val uid = requireUserId()
+            val txCol = db.collection("families").document(familyId).collection("transactions")
+            uniqueIds.chunked(450).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { txId ->
+                    batch.update(
+                        txCol.document(txId),
+                        mapOf(
+                            "deleted" to false,
+                            "updatedBy" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(uniqueIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun permanentlyDeleteTransactions(familyId: String, transactionIds: List<String>): Result<Int> {
+        val uniqueIds = transactionIds.filter { it.isNotBlank() }.distinct()
+        if (uniqueIds.isEmpty()) return Result.success(0)
+        val path = "families/$familyId/transactions"
+        return try {
+            requireUserId()
+            val txCol = db.collection("families").document(familyId).collection("transactions")
+            uniqueIds.chunked(450).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { txId ->
+                    batch.delete(txCol.document(txId))
+                }
+                batch.commit().await()
+            }
+            Result.success(uniqueIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- ACCOUNTS ---
 
     suspend fun saveAccount(

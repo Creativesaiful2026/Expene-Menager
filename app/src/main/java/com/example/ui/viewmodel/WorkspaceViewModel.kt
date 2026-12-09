@@ -84,10 +84,12 @@ data class WorkspaceData(
 )
 
 class WorkspaceViewModel(
-    private val repository: ExpenseRepository,
-    connectivityObserver: ConnectivityObserver,
+    private val repository: ExpenseRepository?,
+    connectivityObserver: ConnectivityObserver?,
     private val currentUserId: String,
-    private val familyId: String
+    private val familyId: String,
+    val isGuestMode: Boolean = false,
+    guestPreviewData: WorkspaceData? = null
 ) : ViewModel() {
 
     private val _scopeFilter = MutableStateFlow(DashboardScopeFilter.ALL)
@@ -111,108 +113,133 @@ class WorkspaceViewModel(
     private val _backupPreview = MutableStateFlow<BackupPreview?>(null)
     val backupPreview: StateFlow<BackupPreview?> = _backupPreview.asStateFlow()
 
-    private val coreStreams = combine(
-        repository.observeFamily(familyId),
-        repository.observeFamilyMembers(familyId),
-        repository.observeAdminJoinRequests(familyId),
-        repository.observeAccounts(familyId),
-        repository.observeCategories(familyId)
-    ) { family, members, requests, accSnap, catSnap ->
-        CoreBundle(family, members, requests, accSnap, catSnap)
+    private val _guestLoginPrompt = MutableStateFlow(false)
+    val guestLoginPrompt: StateFlow<Boolean> = _guestLoginPrompt.asStateFlow()
+
+    private val _guestWorkspaceFlow = MutableStateFlow<UiState<WorkspaceData>>(
+        if (guestPreviewData != null) UiState.Success(guestPreviewData) else UiState.Loading
+    )
+
+    fun requestGuestLogin() {
+        _guestLoginPrompt.value = true
     }
 
-    private val ledgerStreams = combine(
-        repository.observeTransactions(familyId),
-        repository.observeBudgets(familyId),
-        repository.observeSavingsGoals(familyId),
-        repository.observeDebts(familyId),
-        connectivityObserver.isOnline
-    ) { txSnap, budgetSnap, goalSnap, debtSnap, isOnline ->
-        LedgerBundle(txSnap, budgetSnap, goalSnap, debtSnap, isOnline)
+    fun dismissGuestLoginPrompt() {
+        _guestLoginPrompt.value = false
     }
 
-    private val splitStreams = combine(
-        repository.observeSplitGroups(familyId),
-        repository.observeSplitExpenses(familyId)
-    ) { groupSnap, splitSnap ->
-        SplitBundle(groupSnap, splitSnap)
+    fun updateGuestPreviewData(data: WorkspaceData) {
+        if (isGuestMode) {
+            _guestWorkspaceFlow.value = UiState.Success(data)
+        }
     }
 
-    val workspaceState: StateFlow<UiState<WorkspaceData>> = combine(coreStreams, ledgerStreams, splitStreams) { core, ledger, split ->
-        val fam = core.family ?: throw IllegalStateException("Workspace unavailable")
-        val isPersonal = fam.isPersonalWorkspace()
-        val isAdmin = !isPersonal && (currentUserId in fam.adminUids || fam.ownerId == currentUserId)
+    val workspaceState: StateFlow<UiState<WorkspaceData>> = if (isGuestMode || repository == null || connectivityObserver == null) {
+        _guestWorkspaceFlow.asStateFlow()
+    } else {
+        val coreStreams = combine(
+            repository.observeFamily(familyId),
+            repository.observeFamilyMembers(familyId),
+            repository.observeAdminJoinRequests(familyId),
+            repository.observeAccounts(familyId),
+            repository.observeCategories(familyId)
+        ) { family, members, requests, accSnap, catSnap ->
+            CoreBundle(family, members, requests, accSnap, catSnap)
+        }
 
-        val allTx = ledger.txSnap.items
-        val activeTx = allTx.filter { !it.deleted }.sortedByDescending { it.occurredAtMillis }
-        val deletedTx = allTx.filter { it.deleted }.sortedByDescending { it.occurredAtMillis }
+        val ledgerStreams = combine(
+            repository.observeTransactions(familyId),
+            repository.observeBudgets(familyId),
+            repository.observeSavingsGoals(familyId),
+            repository.observeDebts(familyId),
+            connectivityObserver.isOnline
+        ) { txSnap, budgetSnap, goalSnap, debtSnap, isOnline ->
+            LedgerBundle(txSnap, budgetSnap, goalSnap, debtSnap, isOnline)
+        }
 
-        // Exact integer account balance reconciliation:
-        // openingBalance + income - expense + transferIn - transferOut
-        val accountsWithBalance = core.accSnap.items.map { acc ->
-            var balance = acc.openingBalanceMinor
-            for (tx in activeTx) {
-                when (TransactionType.fromWire(tx.type)) {
-                    TransactionType.INCOME -> if (tx.accountId == acc.id) balance += tx.amountMinor
-                    TransactionType.EXPENSE -> if (tx.accountId == acc.id) balance -= tx.amountMinor
-                    TransactionType.TRANSFER -> {
-                        if (tx.accountId == acc.id) balance -= tx.amountMinor
-                        if (tx.toAccountId == acc.id) balance += tx.amountMinor
+        val splitStreams = combine(
+            repository.observeSplitGroups(familyId),
+            repository.observeSplitExpenses(familyId)
+        ) { groupSnap, splitSnap ->
+            SplitBundle(groupSnap, splitSnap)
+        }
+
+        combine(coreStreams, ledgerStreams, splitStreams) { core, ledger, split ->
+            val fam = core.family ?: throw IllegalStateException("Workspace unavailable")
+            val isPersonal = fam.isPersonalWorkspace()
+            val isAdmin = !isPersonal && (currentUserId in fam.adminUids || fam.ownerId == currentUserId)
+
+            val allTx = ledger.txSnap.items
+            val activeTx = allTx.filter { !it.deleted }.sortedByDescending { it.occurredAtMillis }
+            val deletedTx = allTx.filter { it.deleted }.sortedByDescending { it.occurredAtMillis }
+
+            // Exact integer account balance reconciliation:
+            // openingBalance + income - expense + transferIn - transferOut
+            val accountsWithBalance = core.accSnap.items.map { acc ->
+                var balance = acc.openingBalanceMinor
+                for (tx in activeTx) {
+                    when (TransactionType.fromWire(tx.type)) {
+                        TransactionType.INCOME -> if (tx.accountId == acc.id) balance += tx.amountMinor
+                        TransactionType.EXPENSE -> if (tx.accountId == acc.id) balance -= tx.amountMinor
+                        TransactionType.TRANSFER -> {
+                            if (tx.accountId == acc.id) balance -= tx.amountMinor
+                            if (tx.toAccountId == acc.id) balance += tx.amountMinor
+                        }
                     }
                 }
+                AccountWithBalance(account = acc, currentBalanceMinor = balance)
+            }.sortedBy { it.account.name }
+
+            val anyPending = core.accSnap.hasPendingWrites ||
+                core.catSnap.hasPendingWrites ||
+                ledger.txSnap.hasPendingWrites ||
+                ledger.budgetSnap.hasPendingWrites ||
+                ledger.goalSnap.hasPendingWrites ||
+                ledger.debtSnap.hasPendingWrites ||
+                split.groupSnap.hasPendingWrites ||
+                split.splitSnap.hasPendingWrites
+
+            val syncState = when {
+                !ledger.isOnline -> SyncState.OFFLINE
+                anyPending -> SyncState.PENDING
+                else -> SyncState.SYNCED
             }
-            AccountWithBalance(account = acc, currentBalanceMinor = balance)
-        }.sortedBy { it.account.name }
 
-        val anyPending = core.accSnap.hasPendingWrites ||
-            core.catSnap.hasPendingWrites ||
-            ledger.txSnap.hasPendingWrites ||
-            ledger.budgetSnap.hasPendingWrites ||
-            ledger.goalSnap.hasPendingWrites ||
-            ledger.debtSnap.hasPendingWrites ||
-            split.groupSnap.hasPendingWrites ||
-            split.splitSnap.hasPendingWrites
-
-        val syncState = when {
-            !ledger.isOnline -> SyncState.OFFLINE
-            anyPending -> SyncState.PENDING
-            else -> SyncState.SYNCED
+            WorkspaceData(
+                family = fam,
+                isPersonalWorkspace = isPersonal,
+                isAdmin = isAdmin,
+                members = core.members.filter { it.active },
+                joinRequests = core.requests,
+                accounts = accountsWithBalance,
+                categories = core.catSnap.items.sortedBy { it.name },
+                activeTransactions = activeTx,
+                deletedTransactions = deletedTx,
+                budgets = ledger.budgetSnap.items.filter { it.active },
+                savingsGoals = ledger.goalSnap.items.filter { !it.deleted },
+                debts = ledger.debtSnap.items.filter { !it.deleted },
+                splitGroups = split.groupSnap.items.filter { it.active }.sortedBy { it.name },
+                splitExpenses = split.splitSnap.items.filter { !it.deleted }.sortedByDescending { it.occurredAtMillis },
+                syncState = syncState,
+                hasPendingWrites = anyPending
+            )
         }
-
-        WorkspaceData(
-            family = fam,
-            isPersonalWorkspace = isPersonal,
-            isAdmin = isAdmin,
-            members = core.members.filter { it.active },
-            joinRequests = core.requests,
-            accounts = accountsWithBalance,
-            categories = core.catSnap.items.sortedBy { it.name },
-            activeTransactions = activeTx,
-            deletedTransactions = deletedTx,
-            budgets = ledger.budgetSnap.items.filter { it.active },
-            savingsGoals = ledger.goalSnap.items.filter { !it.deleted },
-            debts = ledger.debtSnap.items.filter { !it.deleted },
-            splitGroups = split.groupSnap.items.filter { it.active }.sortedBy { it.name },
-            splitExpenses = split.splitSnap.items.filter { !it.deleted }.sortedByDescending { it.occurredAtMillis },
-            syncState = syncState,
-            hasPendingWrites = anyPending
-        )
+            .map<WorkspaceData, UiState<WorkspaceData>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error observing workspace $familyId", rootError)
+                emit(UiState.Error(rootError.localizedMessage ?: "Failed to load workspace"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Loading
+            )
     }
-        .map<WorkspaceData, UiState<WorkspaceData>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing workspace $familyId", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "Failed to load workspace"))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = UiState.Loading
-        )
 
     fun setScopeFilter(filter: DashboardScopeFilter) { _scopeFilter.value = filter }
     fun setPeriodFilter(filter: DatePeriodFilter) { _periodFilter.value = filter }
@@ -287,6 +314,14 @@ class WorkspaceViewModel(
 
     // --- MUTATIONS ---
 
+    private fun requireAuthenticated(): ExpenseRepository? {
+        if (isGuestMode || repository == null) {
+            _guestLoginPrompt.value = true
+            return null
+        }
+        return repository
+    }
+
     fun saveTransaction(
         family: Family,
         existingId: String?,
@@ -301,8 +336,9 @@ class WorkspaceViewModel(
         visibility: VisibilityScope,
         referenceNumber: String = ""
     ) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.saveTransaction(
+            val res = repo.saveTransaction(
                 family, existingId, type, amountMinor, categoryId,
                 accountId, toAccountId, paymentMethod, occurredAtMillis, note, visibility, referenceNumber
             )
@@ -311,23 +347,72 @@ class WorkspaceViewModel(
     }
 
     fun softDeleteTransaction(txId: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.setTransactionDeleted(familyId, txId, true)
+            val res = repo.setTransactionDeleted(familyId, txId, true)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun restoreTransaction(txId: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.setTransactionDeleted(familyId, txId, false)
+            val res = repo.setTransactionDeleted(familyId, txId, false)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun permanentlyDeleteTransaction(txId: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.permanentlyDeleteTransaction(familyId, txId)
+            val res = repo.permanentlyDeleteTransaction(familyId, txId)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun restoreTransactions(
+        txIds: List<String>,
+        successMessage: String? = null,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val repo = requireAuthenticated() ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            val res = repo.restoreTransactions(familyId, txIds)
+            res.onSuccess {
+                if (!successMessage.isNullOrBlank()) {
+                    _feedbackMessage.value = successMessage
+                }
+                onComplete(true)
+            }.onFailure {
+                _feedbackMessage.value = it.localizedMessage
+                onComplete(false)
+            }
+        }
+    }
+
+    fun permanentlyDeleteTransactions(
+        txIds: List<String>,
+        successMessage: String? = null,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val repo = requireAuthenticated() ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            val res = repo.permanentlyDeleteTransactions(familyId, txIds)
+            res.onSuccess {
+                if (!successMessage.isNullOrBlank()) {
+                    _feedbackMessage.value = successMessage
+                }
+                onComplete(true)
+            }.onFailure {
+                _feedbackMessage.value = it.localizedMessage
+                onComplete(false)
+            }
         }
     }
 
@@ -341,8 +426,9 @@ class WorkspaceViewModel(
         active: Boolean = true,
         accountNumber: String = ""
     ) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.saveAccount(family, existingId, name, type, openingBalanceMinor, visibility, active, accountNumber)
+            val res = repo.saveAccount(family, existingId, name, type, openingBalanceMinor, visibility, active, accountNumber)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
@@ -357,8 +443,9 @@ class WorkspaceViewModel(
         visibility: VisibilityScope,
         active: Boolean = true
     ) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.saveCategory(family, existingId, name, categoryType, iconKey, colorHex, visibility, active)
+            val res = repo.saveCategory(family, existingId, name, categoryType, iconKey, colorHex, visibility, active)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
@@ -372,15 +459,17 @@ class WorkspaceViewModel(
         warningPercent: Long,
         visibility: VisibilityScope
     ) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.saveBudget(family, existingId, categoryId, monthKey, limitMinor, warningPercent, visibility)
+            val res = repo.saveBudget(family, existingId, categoryId, monthKey, limitMinor, warningPercent, visibility)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun deleteBudget(budgetId: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.deleteBudget(familyId, budgetId)
+            val res = repo.deleteBudget(familyId, budgetId)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
@@ -393,22 +482,25 @@ class WorkspaceViewModel(
         accountId: String?,
         visibility: VisibilityScope
     ) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.saveSavingsGoal(family, title, targetMinor, initialSavedMinor, accountId, visibility)
+            val res = repo.saveSavingsGoal(family, title, targetMinor, initialSavedMinor, accountId, visibility)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun contributeToGoal(goal: SavingsGoal, amountMinor: Long) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.contributeToSavingsGoal(familyId, goal, amountMinor)
+            val res = repo.contributeToSavingsGoal(familyId, goal, amountMinor)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun deleteGoal(goalId: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.deleteSavingsGoal(familyId, goalId)
+            val res = repo.deleteSavingsGoal(familyId, goalId)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
@@ -422,22 +514,25 @@ class WorkspaceViewModel(
         dueDateMillis: Long?,
         visibility: VisibilityScope
     ) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.saveDebt(family, direction, personName, principalMinor, note, dueDateMillis, visibility)
+            val res = repo.saveDebt(family, direction, personName, principalMinor, note, dueDateMillis, visibility)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun repayDebt(debt: DebtRecord, amountMinor: Long) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.recordDebtPayment(familyId, debt, amountMinor)
+            val res = repo.recordDebtPayment(familyId, debt, amountMinor)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun deleteDebt(debtId: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.deleteDebt(familyId, debtId)
+            val res = repo.deleteDebt(familyId, debtId)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
@@ -450,23 +545,26 @@ class WorkspaceViewModel(
         visibility: VisibilityScope,
         onCreated: (String) -> Unit = {}
     ) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.saveSplitGroup(family, existingId, name, participantNames, visibility)
+            val res = repo.saveSplitGroup(family, existingId, name, participantNames, visibility)
             res.onSuccess { groupId -> onCreated(groupId) }
                 .onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun archiveSplitGroup(groupId: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.archiveSplitGroup(familyId, groupId)
+            val res = repo.archiveSplitGroup(familyId, groupId)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun makeSplitGroupShared(family: Family, group: SplitGroup, entries: List<SplitExpense>) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.shareSplitGroupWithMembers(family, group, entries)
+            val res = repo.shareSplitGroupWithMembers(family, group, entries)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
@@ -488,8 +586,9 @@ class WorkspaceViewModel(
         payerNames: List<String> = emptyList(),
         payerAmountsMinor: List<Long> = emptyList()
     ) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.saveSplitExpense(
+            val res = repo.saveSplitExpense(
                 family = family,
                 existingId = existingId,
                 groupId = groupId,
@@ -509,7 +608,7 @@ class WorkspaceViewModel(
             res.onSuccess {
                 if (existingId == null && !alsoRecordAccountId.isNullOrBlank()) {
                     val payerSummary = if (payerNames.size > 1) payerNames.joinToString(", ") else paidByName
-                    repository.saveTransaction(
+                    repo.saveTransaction(
                         family = family,
                         existingId = null,
                         type = TransactionType.EXPENSE,
@@ -537,8 +636,9 @@ class WorkspaceViewModel(
         settlementTitle: String,
         note: String = "$fromName -> $toName"
     ) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.saveSplitExpense(
+            val res = repo.saveSplitExpense(
                 family = family,
                 existingId = null,
                 groupId = groupId,
@@ -558,36 +658,41 @@ class WorkspaceViewModel(
     }
 
     fun deleteSplitExpense(expenseId: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.softDeleteSplitExpense(familyId, expenseId)
+            val res = repo.softDeleteSplitExpense(familyId, expenseId)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun approveJoinRequest(family: Family, req: JoinRequest) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.approveJoinRequest(family, req)
+            val res = repo.approveJoinRequest(family, req)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun rejectJoinRequest(requesterUid: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.rejectJoinRequest(familyId, requesterUid)
+            val res = repo.rejectJoinRequest(familyId, requesterUid)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun removeMember(family: Family, targetUid: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.removeFamilyMember(family, targetUid)
+            val res = repo.removeFamilyMember(family, targetUid)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
     fun updateMemberRole(family: Family, targetUid: String, makeAdmin: Boolean) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.updateMemberRole(family, targetUid, makeAdmin)
+            val res = repo.updateMemberRole(family, targetUid, makeAdmin)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
@@ -597,38 +702,47 @@ class WorkspaceViewModel(
     }
 
     fun regenerateInviteCode(family: Family) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.regenerateInviteCode(family)
+            val res = repo.regenerateInviteCode(family)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
 
-    fun buildJsonBackup(data: WorkspaceData): String = repository.exportBackupJson(
-        family = data.family,
-        accounts = data.accounts.map { it.account },
-        categories = data.categories,
-        transactions = data.activeTransactions + data.deletedTransactions,
-        budgets = data.budgets,
-        goals = data.savingsGoals,
-        debts = data.debts
-    )
+    fun buildJsonBackup(data: WorkspaceData): String {
+        val repo = requireAuthenticated() ?: return ""
+        return repo.exportBackupJson(
+            family = data.family,
+            accounts = data.accounts.map { it.account },
+            categories = data.categories,
+            transactions = data.activeTransactions + data.deletedTransactions,
+            budgets = data.budgets,
+            goals = data.savingsGoals,
+            debts = data.debts
+        )
+    }
 
-    fun buildCsvExport(data: WorkspaceData, includeNumbers: Boolean = false): String = repository.exportTransactionsCsv(
-        transactions = data.activeTransactions,
-        accounts = data.accounts.map { it.account },
-        categories = data.categories,
-        includeNumbers = includeNumbers
-    )
+    fun buildCsvExport(data: WorkspaceData, includeNumbers: Boolean = false): String {
+        val repo = requireAuthenticated() ?: return ""
+        return repo.exportTransactionsCsv(
+            transactions = data.activeTransactions,
+            accounts = data.accounts.map { it.account },
+            categories = data.categories,
+            includeNumbers = includeNumbers
+        )
+    }
 
     fun previewBackupJson(rawJson: String) {
-        repository.parseBackupPreview(rawJson)
+        val repo = requireAuthenticated() ?: return
+        repo.parseBackupPreview(rawJson)
             .onSuccess { _backupPreview.value = it }
             .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Invalid backup JSON" }
     }
 
     fun confirmRestore(family: Family, rawJson: String) {
+        val repo = requireAuthenticated() ?: return
         viewModelScope.launch {
-            val res = repository.restoreFromBackupJson(family, rawJson)
+            val res = repo.restoreFromBackupJson(family, rawJson)
             _backupPreview.value = null
             res.onSuccess { count -> _feedbackMessage.value = "Restored $count items" }
                 .onFailure { _feedbackMessage.value = it.localizedMessage }

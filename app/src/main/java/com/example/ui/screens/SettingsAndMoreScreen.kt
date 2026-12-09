@@ -10,17 +10,22 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +59,7 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -69,13 +75,17 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,7 +97,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,6 +127,7 @@ import com.example.data.model.DebtRecord
 import com.example.data.model.Family
 import com.example.data.model.SavingsGoal
 import com.example.data.model.SplitExpense
+import com.example.data.model.TransactionType
 import com.example.data.model.VisibilityScope
 import com.example.data.model.isPersonalWorkspace
 import com.example.ui.components.BottomNavStylePicker
@@ -125,6 +138,7 @@ import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.HeroCardStyle
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.TransferBlue
 import com.example.ui.viewmodel.WorkspaceData
 import com.example.ui.viewmodel.WorkspaceViewModel
 
@@ -169,6 +183,7 @@ fun SettingsAndMoreScreen(
     onCreateWorkspace: (String, (Boolean, String) -> Unit) -> Unit = { _, _ -> },
     onPromoteGroupToShared: (String, String, List<String>, List<SplitExpense>, (Boolean, String) -> Unit) -> Unit = { _, _, _, _, _ -> },
     onOpenPersonalWorkspace: ((Boolean, String) -> Unit) -> Unit = { _ -> },
+    isGuestMode: Boolean = false,
     onRequestSignOut: () -> Unit
 ) {
     var subScreen by remember(initialSubScreen) { mutableStateOf(initialSubScreen) }
@@ -210,6 +225,7 @@ fun SettingsAndMoreScreen(
                 onChangeThemePalette = onChangeThemePalette,
                 onChangeHeroCardStyle = onChangeHeroCardStyle,
                 onChangeBottomNavStyle = onChangeBottomNavStyle,
+                isGuestMode = isGuestMode,
                 onRequestSignOut = onRequestSignOut
             )
             SettingsSubScreen.FAMILY -> FamilySubScreen(
@@ -315,6 +331,7 @@ private fun SettingsHub(
     onChangeThemePalette: (AppThemePalette) -> Unit,
     onChangeHeroCardStyle: (HeroCardStyle) -> Unit,
     onChangeBottomNavStyle: (BottomNavStyle) -> Unit,
+    isGuestMode: Boolean,
     onRequestSignOut: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -577,9 +594,17 @@ private fun SettingsHub(
                     .height(50.dp)
                     .testTag("settings_sign_out_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = ExpenseCoral)
+                Icon(
+                    imageVector = if (isGuestMode) Icons.Filled.Lock else Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = null,
+                    tint = if (isGuestMode) MaterialTheme.colorScheme.primary else ExpenseCoral
+                )
                 Spacer(Modifier.size(8.dp))
-                Text(s.signOutBtn, color = ExpenseCoral, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = if (isGuestMode) s.guestLoginNowBtn else s.signOutBtn,
+                    color = if (isGuestMode) MaterialTheme.colorScheme.primary else ExpenseCoral,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }
@@ -1761,6 +1786,12 @@ private fun BackupSubScreen(
     }
 }
 
+private data class TrashConfirmAction(
+    val isDeleteForever: Boolean,
+    val ids: List<String>
+)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrashSubScreen(
     data: WorkspaceData,
@@ -1769,34 +1800,444 @@ private fun TrashSubScreen(
     onBack: () -> Unit
 ) {
     val s = LocalStrings.current
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingConfirm by remember { mutableStateOf<TrashConfirmAction?>(null) }
+    var isProcessing by remember { mutableStateOf(false) }
+
+    val deletedTxs = data.deletedTransactions
+    LaunchedEffect(deletedTxs) {
+        val validIds = deletedTxs.map { it.id }.toSet()
+        if (!selectedIds.all { it in validIds }) {
+            selectedIds = selectedIds.intersect(validIds)
+        }
+    }
+
+    val isSelectionMode = selectedIds.isNotEmpty()
+    val allSelected = deletedTxs.isNotEmpty() && selectedIds.size == deletedTxs.size
+
+    if (isSelectionMode) {
+        BackHandler { selectedIds = emptySet() }
+    }
+
+    val accountNamesById = remember(data.accounts) {
+        data.accounts.associate { it.account.id to it.account.name }
+    }
+
+    fun toggleSelect(txId: String) {
+        selectedIds = if (txId in selectedIds) selectedIds - txId else selectedIds + txId
+    }
+
+    fun toggleSelectAll() {
+        selectedIds = if (allSelected) emptySet() else deletedTxs.map { it.id }.toSet()
+    }
+
+    pendingConfirm?.let { action ->
+        val count = action.ids.size
+        AlertDialog(
+            onDismissRequest = {
+                if (!isProcessing) pendingConfirm = null
+            },
+            icon = {
+                Icon(
+                    imageVector = if (action.isDeleteForever) Icons.Filled.DeleteForever else Icons.Filled.RestoreFromTrash,
+                    contentDescription = null,
+                    tint = if (action.isDeleteForever) MaterialTheme.colorScheme.error else IncomeGreen,
+                    modifier = Modifier.size(30.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = if (action.isDeleteForever) s.trashDeleteConfirmTitle(count) else s.trashRestoreConfirmTitle(count),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (action.isDeleteForever) s.trashDeleteConfirmBody(count) else s.trashRestoreConfirmBody(count),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isProcessing = true
+                        if (action.isDeleteForever) {
+                            viewModel.permanentlyDeleteTransactions(
+                                txIds = action.ids,
+                                successMessage = s.trashDeletedSuccess(count)
+                            ) { ok ->
+                                isProcessing = false
+                                if (ok) {
+                                    selectedIds = selectedIds - action.ids.toSet()
+                                }
+                                pendingConfirm = null
+                            }
+                        } else {
+                            viewModel.restoreTransactions(
+                                txIds = action.ids,
+                                successMessage = s.trashRestoredSuccess(count)
+                            ) { ok ->
+                                isProcessing = false
+                                if (ok) {
+                                    selectedIds = selectedIds - action.ids.toSet()
+                                }
+                                pendingConfirm = null
+                            }
+                        }
+                    },
+                    enabled = !isProcessing,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (action.isDeleteForever) MaterialTheme.colorScheme.error else IncomeGreen,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("trash_confirm_action_btn")
+                ) {
+                    if (isProcessing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                    } else {
+                        Text(
+                            text = if (action.isDeleteForever) s.trashDeleteSelectedBtn else s.trashRestoreSelectedBtn,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingConfirm = null },
+                    enabled = !isProcessing,
+                    modifier = Modifier.testTag("trash_confirm_cancel_btn")
+                ) {
+                    Text(s.cancelBtn)
+                }
+            }
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         SubScreenHeader(s.trashTitle, onBack)
-        if (data.deletedTransactions.isEmpty()) {
+
+        if (deletedTxs.isEmpty()) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(32.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(s.emptyTrashHint, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(56.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = s.emptyTrashHint,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyLarge
+                )
             }
         } else {
-            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(data.deletedTransactions, key = { it.id }) { tx ->
-                    Card(shape = RoundedCornerShape(14.dp)) {
+            // Contextual Selection / Select-All Bar
+            Surface(
+                color = if (isSelectionMode) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isSelectionMode) {
+                        IconButton(
+                            onClick = { selectedIds = emptySet() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("trash_clear_selection_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = s.trashDeselectAllLabel,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Text(
+                            text = s.trashSelectedCountLabel(selectedIds.size),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.SelectAll,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = s.trashMultiSelectHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    TextButton(
+                        onClick = { toggleSelectAll() },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("trash_select_all_toggle")
+                    ) {
+                        Text(
+                            text = if (allSelected) s.trashDeselectAllLabel else s.trashSelectAllLabel,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = if (isSelectionMode) 16.dp else 96.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(deletedTxs, key = { it.id }) { tx ->
+                    val isSelected = tx.id in selectedIds
+                    val txType = TransactionType.fromWire(tx.type)
+                    val amountColor = when (txType) {
+                        TransactionType.EXPENSE -> ExpenseCoral
+                        TransactionType.INCOME -> IncomeGreen
+                        TransactionType.TRANSFER -> TransferBlue
+                    }
+                    val amountPrefix = when (txType) {
+                        TransactionType.EXPENSE -> "-"
+                        TransactionType.INCOME -> "+"
+                        TransactionType.TRANSFER -> ""
+                    }
+                    val accountLabel = accountNamesById[tx.accountId].orEmpty()
+                    val dateLabel = MoneyFormatter.formatDateTime(tx.occurredAtMillis, language)
+                    val subtitle = if (accountLabel.isNotBlank()) "$accountLabel • $dateLabel" else dateLabel
+
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            }
+                        ),
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    if (isSelectionMode) toggleSelect(tx.id) else toggleSelect(tx.id)
+                                },
+                                onLongClick = { toggleSelect(tx.id) }
+                            )
+                            .testTag("trash_item_${tx.id}")
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(s.categoryNameByKey(tx.categoryId, tx.categoryId), fontWeight = FontWeight.Bold)
-                                Text(MoneyFormatter.formatBdt(tx.amountMinor, language), style = MaterialTheme.typography.bodySmall)
+                            IconButton(
+                                onClick = { toggleSelect(tx.id) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("trash_checkbox_${tx.id}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                    contentDescription = if (isSelected) s.trashDeselectAllLabel else s.trashSelectAllLabel,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            IconButton(onClick = { viewModel.restoreTransaction(tx.id) }) {
-                                Icon(Icons.Filled.RestoreFromTrash, contentDescription = s.restoreBtn, tint = IncomeGreen)
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = s.categoryNameByKey(tx.categoryId, tx.categoryId),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    )
+                                    Text(
+                                        text = "$amountPrefix${MoneyFormatter.formatBdt(tx.amountMinor, language)}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = amountColor
+                                    )
+                                }
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (tx.note.isNotBlank()) {
+                                    Text(
+                                        text = tx.note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                        maxLines = 1
+                                    )
+                                }
                             }
-                            IconButton(onClick = { viewModel.permanentlyDeleteTransaction(tx.id) }) {
-                                Icon(Icons.Filled.DeleteForever, contentDescription = s.deleteBtn, tint = ExpenseCoral)
+
+                            if (!isSelectionMode) {
+                                IconButton(
+                                    onClick = {
+                                        pendingConfirm = TrashConfirmAction(
+                                            isDeleteForever = false,
+                                            ids = listOf(tx.id)
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("trash_restore_${tx.id}")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.RestoreFromTrash,
+                                        contentDescription = s.restoreBtn,
+                                        tint = IncomeGreen
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        pendingConfirm = TrashConfirmAction(
+                                            isDeleteForever = true,
+                                            ids = listOf(tx.id)
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("trash_delete_${tx.id}")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.DeleteForever,
+                                        contentDescription = s.deleteBtn,
+                                        tint = ExpenseCoral
+                                    )
+                                }
                             }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = isSelectionMode,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                pendingConfirm = TrashConfirmAction(
+                                    isDeleteForever = false,
+                                    ids = selectedIds.toList()
+                                )
+                            },
+                            enabled = !isProcessing && selectedIds.isNotEmpty(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = IncomeGreen,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("trash_batch_restore_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.RestoreFromTrash,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text(
+                                text = s.trashRestoreSelectedBtn,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                pendingConfirm = TrashConfirmAction(
+                                    isDeleteForever = true,
+                                    ids = selectedIds.toList()
+                                )
+                            },
+                            enabled = !isProcessing && selectedIds.isNotEmpty(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("trash_batch_delete_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteForever,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text(
+                                text = s.trashDeleteSelectedBtn,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }

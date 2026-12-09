@@ -2,6 +2,7 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
@@ -17,6 +18,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -41,7 +44,9 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Settings
@@ -105,6 +110,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AppLanguage
 import com.example.core.ConnectivityObserver
+import com.example.core.GuestPreviewData
 import com.example.core.LocalStrings
 import com.example.core.stringsFor
 import com.example.data.model.Family
@@ -127,6 +133,7 @@ import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsAndMoreScreen
 import com.example.ui.screens.SettingsSubScreen
 import com.example.ui.screens.TransactionsScreen
+import com.example.ui.screens.onGoogleSignInClicked
 import com.example.ui.screens.signOutUser
 import com.example.ui.theme.AppThemePalette
 import com.example.ui.theme.BottomNavStyle
@@ -219,7 +226,12 @@ private fun FirebaseAuthenticatedRoot(
     prefsRepo: PreferencesRepository,
     onToggleLanguage: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var isGuestMode by remember { mutableStateOf(false) }
+    var startOnLoginPage by remember { mutableStateOf(false) }
+    var skipAutoSignIn by remember { mutableStateOf(false) }
+
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
@@ -228,24 +240,81 @@ private fun FirebaseAuthenticatedRoot(
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
+    LaunchedEffect(currentUser) {
+        if (currentUser != null) {
+            isGuestMode = false
+        }
+    }
+
     val user = currentUser
-    if (user == null) {
-        AuthScreen(
-            language = language,
-            onToggleLanguage = onToggleLanguage,
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-        )
-    } else {
-        key(user.uid) {
-            AuthenticatedSessionHost(
-                user = user,
+    when {
+        user == null && !isGuestMode -> {
+            AuthScreen(
                 language = language,
-                themeMode = themeMode,
-                themePalette = themePalette,
-                heroCardStyle = heroCardStyle,
-                bottomNavStyle = bottomNavStyle,
-                prefsRepo = prefsRepo
+                startOnLoginPage = startOnLoginPage,
+                skipAutoSignIn = skipAutoSignIn,
+                onToggleLanguage = onToggleLanguage,
+                onEnterGuestMode = { isGuestMode = true },
+                onAuthSuccess = {
+                    isGuestMode = false
+                    currentUser = Firebase.auth.currentUser
+                }
             )
+        }
+        user == null && isGuestMode -> {
+            val guestPreview = remember(language) { GuestPreviewData.build(language) }
+            key("guest_preview_session") {
+                WorkspaceMainShell(
+                    user = null,
+                    isGuestMode = true,
+                    familyId = GuestPreviewData.GUEST_FAMILY_ID,
+                    allFamilies = listOf(guestPreview.family),
+                    pendingJoinFamilyName = null,
+                    language = language,
+                    themeMode = themeMode,
+                    themePalette = themePalette,
+                    heroCardStyle = heroCardStyle,
+                    bottomNavStyle = bottomNavStyle,
+                    onChangeLanguage = { lang -> scope.launch { prefsRepo.setLanguage(lang) } },
+                    onChangeTheme = { mode -> scope.launch { prefsRepo.setThemeMode(mode) } },
+                    onChangeThemePalette = { pal -> scope.launch { prefsRepo.setThemePalette(pal) } },
+                    onChangeHeroCardStyle = { style -> scope.launch { prefsRepo.setHeroCardStyle(style) } },
+                    onChangeBottomNavStyle = { style -> scope.launch { prefsRepo.setBottomNavStyle(style) } },
+                    onSwitchFamily = {},
+                    onSwitchFamilyFromGroupSplit = {},
+                    onSendJoinRequest = { _, _ -> },
+                    onCreateWorkspace = { _, _ -> },
+                    onPromoteGroupToShared = { _, _, _, _, _ -> },
+                    onOpenPersonalWorkspace = {},
+                    onSignOut = {
+                        startOnLoginPage = true
+                        skipAutoSignIn = true
+                        isGuestMode = false
+                    },
+                    onGuestGoogleSignInSuccess = {
+                        isGuestMode = false
+                        currentUser = Firebase.auth.currentUser
+                    },
+                    onExitGuestToLogin = {
+                        startOnLoginPage = true
+                        skipAutoSignIn = true
+                        isGuestMode = false
+                    }
+                )
+            }
+        }
+        user != null -> {
+            key(user.uid) {
+                AuthenticatedSessionHost(
+                    user = user,
+                    language = language,
+                    themeMode = themeMode,
+                    themePalette = themePalette,
+                    heroCardStyle = heroCardStyle,
+                    bottomNavStyle = bottomNavStyle,
+                    prefsRepo = prefsRepo
+                )
+            }
         }
     }
 }
@@ -489,7 +558,8 @@ private fun AuthenticatedSessionHost(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WorkspaceMainShell(
-    user: FirebaseUser,
+    user: FirebaseUser?,
+    isGuestMode: Boolean = false,
     familyId: String,
     allFamilies: List<Family>,
     pendingJoinFamilyName: String?,
@@ -511,25 +581,54 @@ private fun WorkspaceMainShell(
     onCreateWorkspace: (String, (Boolean, String) -> Unit) -> Unit,
     onPromoteGroupToShared: (String, String, List<String>, List<SplitExpense>, (Boolean, String) -> Unit) -> Unit,
     onOpenPersonalWorkspace: ((Boolean, String) -> Unit) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onGuestGoogleSignInSuccess: () -> Unit = {},
+    onExitGuestToLogin: () -> Unit = {}
 ) {
     val s = LocalStrings.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val currentUid = if (isGuestMode) GuestPreviewData.GUEST_UID else requireNotNull(user).uid
+    val resolvedDisplayName = if (isGuestMode) {
+        if (language == AppLanguage.BN) "গেস্ট ভিজিটর" else "Guest Visitor"
+    } else {
+        user?.displayName ?: "User"
+    }
+    val resolvedEmail = if (isGuestMode) s.guestBannerText else (user?.email ?: "")
+    val resolvedPhotoUrl = if (isGuestMode) null else user?.photoUrl?.toString()
 
     val workspaceVm: WorkspaceViewModel = viewModel(
-        key = "${user.uid}_$familyId",
+        key = if (isGuestMode) "guest_preview_vm" else "${currentUid}_$familyId",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                WorkspaceViewModel(
-                    repository = ExpenseRepository(app),
-                    connectivityObserver = ConnectivityObserver(app),
-                    currentUserId = user.uid,
-                    familyId = familyId
-                )
+                if (isGuestMode) {
+                    WorkspaceViewModel(
+                        repository = null,
+                        connectivityObserver = null,
+                        currentUserId = GuestPreviewData.GUEST_UID,
+                        familyId = GuestPreviewData.GUEST_FAMILY_ID,
+                        isGuestMode = true,
+                        guestPreviewData = GuestPreviewData.build(language)
+                    )
+                } else {
+                    WorkspaceViewModel(
+                        repository = ExpenseRepository(app),
+                        connectivityObserver = ConnectivityObserver(app),
+                        currentUserId = currentUid,
+                        familyId = familyId
+                    )
+                }
             }
         }
     )
+
+    LaunchedEffect(isGuestMode, language) {
+        if (isGuestMode) {
+            workspaceVm.updateGuestPreviewData(GuestPreviewData.build(language))
+        }
+    }
 
     val workspaceState by workspaceVm.workspaceState.collectAsStateWithLifecycle()
     val scopeFilter by workspaceVm.scopeFilter.collectAsStateWithLifecycle()
@@ -539,6 +638,7 @@ private fun WorkspaceMainShell(
     val selectedMonthKey by workspaceVm.selectedMonthKey.collectAsStateWithLifecycle()
     val feedback by workspaceVm.feedbackMessage.collectAsStateWithLifecycle()
     val backupPreview by workspaceVm.backupPreview.collectAsStateWithLifecycle()
+    val guestLoginPrompt by workspaceVm.guestLoginPrompt.collectAsStateWithLifecycle()
 
     LaunchedEffect(feedback) {
         feedback?.let {
@@ -553,6 +653,18 @@ private fun WorkspaceMainShell(
     var sheetType by remember { mutableStateOf<TransactionType?>(null) }
     var editingTx by remember { mutableStateOf<TransactionRecord?>(null) }
     var showPendingSignOutDialog by remember { mutableStateOf(false) }
+    var isGuestSigningIn by remember { mutableStateOf(false) }
+    var guestSignInError by remember { mutableStateOf<String?>(null) }
+
+    if (isGuestMode) {
+        BackHandler {
+            if (currentTab != MainTab.HOME) {
+                currentTab = MainTab.HOME
+            } else {
+                onExitGuestToLogin()
+            }
+        }
+    }
 
     val navItems = listOf(
         NavTabSpec(MainTab.HOME, s.navHome, Icons.Filled.Home, Icons.Outlined.Home),
@@ -563,6 +675,106 @@ private fun WorkspaceMainShell(
     )
 
     val successData = (workspaceState as? UiState.Success<WorkspaceData>)?.data
+
+    if (isGuestMode && guestLoginPrompt) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isGuestSigningIn) {
+                    guestSignInError = null
+                    workspaceVm.dismissGuestLoginPrompt()
+                }
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(s.guestLoginDialogTitle, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = s.guestLoginDialogBody,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (guestSignInError != null) {
+                        Text(
+                            text = guestSignInError ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isGuestSigningIn = true
+                        guestSignInError = null
+                        val credMgr = CredentialManager.create(context)
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credMgr,
+                            onAuthSuccess = {
+                                isGuestSigningIn = false
+                                workspaceVm.dismissGuestLoginPrompt()
+                                onGuestGoogleSignInSuccess()
+                            },
+                            onAuthError = { err ->
+                                isGuestSigningIn = false
+                                guestSignInError = err
+                            },
+                            scope = scope,
+                            onAuthCancelled = {
+                                isGuestSigningIn = false
+                            }
+                        )
+                    },
+                    enabled = !isGuestSigningIn,
+                    modifier = Modifier.testTag("guest_dialog_google_login_btn")
+                ) {
+                    if (isGuestSigningIn) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text(s.signingIn)
+                    } else {
+                        Text(s.signInWithGoogle, fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            guestSignInError = null
+                            workspaceVm.dismissGuestLoginPrompt()
+                            onExitGuestToLogin()
+                        },
+                        enabled = !isGuestSigningIn
+                    ) {
+                        Text(s.guestExitToLoginBtn)
+                    }
+                    TextButton(
+                        onClick = {
+                            guestSignInError = null
+                            workspaceVm.dismissGuestLoginPrompt()
+                        },
+                        enabled = !isGuestSigningIn
+                    ) {
+                        Text(s.guestContinueBrowsingBtn)
+                    }
+                }
+            }
+        )
+    }
 
     if (showPendingSignOutDialog) {
         AlertDialog(
@@ -581,7 +793,7 @@ private fun WorkspaceMainShell(
         )
     }
 
-    if ((sheetType != null || editingTx != null) && successData != null) {
+    if (!isGuestMode && (sheetType != null || editingTx != null) && successData != null) {
         AddTransactionSheet(
             data = successData,
             language = language,
@@ -643,10 +855,41 @@ private fun WorkspaceMainShell(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            SyncStatusPill(
-                                syncState = successData.syncState,
-                                modifier = Modifier.padding(end = 12.dp)
-                            )
+                            if (isGuestMode) {
+                                Surface(
+                                    onClick = { workspaceVm.requestGuestLogin() },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .padding(end = 12.dp)
+                                        .testTag("topbar_guest_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Explore,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = s.guestLoginNowBtn,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            } else {
+                                SyncStatusPill(
+                                    syncState = successData.syncState,
+                                    modifier = Modifier.padding(end = 12.dp)
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -673,19 +916,28 @@ private fun WorkspaceMainShell(
                             DropdownMenuItem(
                                 text = { Text(s.addExpense, fontWeight = FontWeight.SemiBold) },
                                 leadingIcon = { Icon(Icons.Filled.ArrowUpward, contentDescription = null, tint = ExpenseCoral) },
-                                onClick = { showFabMenu = false; sheetType = TransactionType.EXPENSE },
+                                onClick = {
+                                    showFabMenu = false
+                                    if (isGuestMode) workspaceVm.requestGuestLogin() else sheetType = TransactionType.EXPENSE
+                                },
                                 modifier = Modifier.testTag("fab_add_expense")
                             )
                             DropdownMenuItem(
                                 text = { Text(s.addIncome, fontWeight = FontWeight.SemiBold) },
                                 leadingIcon = { Icon(Icons.Filled.ArrowDownward, contentDescription = null, tint = IncomeGreen) },
-                                onClick = { showFabMenu = false; sheetType = TransactionType.INCOME },
+                                onClick = {
+                                    showFabMenu = false
+                                    if (isGuestMode) workspaceVm.requestGuestLogin() else sheetType = TransactionType.INCOME
+                                },
                                 modifier = Modifier.testTag("fab_add_income")
                             )
                             DropdownMenuItem(
                                 text = { Text(s.addTransfer, fontWeight = FontWeight.SemiBold) },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.CompareArrows, contentDescription = null, tint = TransferBlue) },
-                                onClick = { showFabMenu = false; sheetType = TransactionType.TRANSFER },
+                                onClick = {
+                                    showFabMenu = false
+                                    if (isGuestMode) workspaceVm.requestGuestLogin() else sheetType = TransactionType.TRANSFER
+                                },
                                 modifier = Modifier.testTag("fab_add_transfer")
                             )
                             DropdownMenuItem(
@@ -769,7 +1021,48 @@ private fun WorkspaceMainShell(
                         .fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    OfflineBanner(visible = successData?.syncState == SyncState.OFFLINE)
+                    if (isGuestMode) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Explore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = s.guestBannerText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = { workspaceVm.requestGuestLogin() },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .testTag("guest_banner_login_btn")
+                                ) {
+                                    Text(
+                                        text = s.guestLoginNowBtn,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        OfflineBanner(visible = successData?.syncState == SyncState.OFFLINE)
+                    }
 
                     Box(
                         modifier = Modifier
@@ -816,8 +1109,10 @@ private fun WorkspaceMainShell(
                                             scopeFilter = scopeFilter,
                                             periodFilter = periodFilter,
                                             heroCardStyle = heroCardStyle,
-                                            userDisplayName = user.displayName ?: "User",
-                                            onEditTransaction = { editingTx = it },
+                                            userDisplayName = resolvedDisplayName,
+                                            onEditTransaction = {
+                                                if (isGuestMode) workspaceVm.requestGuestLogin() else editingTx = it
+                                            },
                                             onSeeAllTransactions = { currentTab = MainTab.TRANSACTIONS },
                                             onOpenBudgets = { currentTab = MainTab.BUDGET },
                                             onOpenSavings = {
@@ -841,7 +1136,9 @@ private fun WorkspaceMainShell(
                                             periodFilter = periodFilter,
                                             searchQuery = searchQuery,
                                             typeFilter = txTypeFilter,
-                                            onEditTransaction = { editingTx = it },
+                                            onEditTransaction = {
+                                                if (isGuestMode) workspaceVm.requestGuestLogin() else editingTx = it
+                                            },
                                             onSoftDeleteTransaction = { workspaceVm.softDeleteTransaction(it.id) }
                                         )
                                         MainTab.BUDGET -> BudgetScreen(
@@ -860,10 +1157,10 @@ private fun WorkspaceMainShell(
                                         MainTab.SETTINGS -> SettingsAndMoreScreen(
                                             data = data,
                                             viewModel = workspaceVm,
-                                            userDisplayName = user.displayName ?: "User",
-                                            userEmail = user.email ?: "",
-                                            userPhotoUrl = user.photoUrl?.toString(),
-                                            currentUserId = user.uid,
+                                            userDisplayName = resolvedDisplayName,
+                                            userEmail = resolvedEmail,
+                                            userPhotoUrl = resolvedPhotoUrl,
+                                            currentUserId = currentUid,
                                             allFamilies = allFamilies,
                                             pendingJoinFamilyName = pendingJoinFamilyName,
                                             language = language,
@@ -878,14 +1175,29 @@ private fun WorkspaceMainShell(
                                             onChangeThemePalette = onChangeThemePalette,
                                             onChangeHeroCardStyle = onChangeHeroCardStyle,
                                             onChangeBottomNavStyle = onChangeBottomNavStyle,
-                                            onSwitchFamily = onSwitchFamily,
-                                            onSwitchFamilyFromGroupSplit = onSwitchFamilyFromGroupSplit,
-                                            onSendJoinRequest = onSendJoinRequest,
-                                            onCreateWorkspace = onCreateWorkspace,
-                                            onPromoteGroupToShared = onPromoteGroupToShared,
-                                            onOpenPersonalWorkspace = onOpenPersonalWorkspace,
+                                            onSwitchFamily = { targetId ->
+                                                if (isGuestMode) workspaceVm.requestGuestLogin() else onSwitchFamily(targetId)
+                                            },
+                                            onSwitchFamilyFromGroupSplit = { targetId ->
+                                                if (isGuestMode) workspaceVm.requestGuestLogin() else onSwitchFamilyFromGroupSplit(targetId)
+                                            },
+                                            onSendJoinRequest = { code, cb ->
+                                                if (isGuestMode) workspaceVm.requestGuestLogin() else onSendJoinRequest(code, cb)
+                                            },
+                                            onCreateWorkspace = { name, cb ->
+                                                if (isGuestMode) workspaceVm.requestGuestLogin() else onCreateWorkspace(name, cb)
+                                            },
+                                            onPromoteGroupToShared = { wName, gName, parts, entries, cb ->
+                                                if (isGuestMode) workspaceVm.requestGuestLogin() else onPromoteGroupToShared(wName, gName, parts, entries, cb)
+                                            },
+                                            onOpenPersonalWorkspace = { cb ->
+                                                if (isGuestMode) workspaceVm.requestGuestLogin() else onOpenPersonalWorkspace(cb)
+                                            },
+                                            isGuestMode = isGuestMode,
                                             onRequestSignOut = {
-                                                if (data.hasPendingWrites) {
+                                                if (isGuestMode) {
+                                                    onExitGuestToLogin()
+                                                } else if (data.hasPendingWrites) {
                                                     showPendingSignOutDialog = true
                                                 } else {
                                                     onSignOut()

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,21 +19,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,11 +48,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.core.CategoryDefaults
 import com.example.core.LocalStrings
 import com.example.core.MoneyFormatter
+import com.example.core.ReportExportPayload
+import com.example.core.ReportExporter
 import com.example.data.model.AccountType
 import com.example.data.model.DashboardScopeFilter
 import com.example.data.model.DatePeriodFilter
@@ -56,6 +67,9 @@ import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.viewmodel.WorkspaceData
 import com.example.ui.viewmodel.WorkspaceViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ReportsScreen(
@@ -67,21 +81,9 @@ fun ReportsScreen(
 ) {
     val s = LocalStrings.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showDigitalNumbers by remember { mutableStateOf(false) }
-
-    val exportCsvLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                val csv = viewModel.buildCsvExport(data, includeNumbers = showDigitalNumbers)
-                context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
-                Toast.makeText(context, "CSV Saved", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(context, e.localizedMessage, Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
+    var isExporting by remember { mutableStateOf(false) }
 
     val filteredTx = remember(data.activeTransactions, scopeFilter, periodFilter) {
         viewModel.filterTransactions(data.activeTransactions, scopeFilter, periodFilter)
@@ -120,6 +122,113 @@ fun ReportsScreen(
     val txWithNumbers = remember(filteredTx, accountMap) {
         filteredTx.filter { tx ->
             tx.referenceNumber.isNotBlank() || (accountMap[tx.accountId]?.accountNumber?.isNotBlank() == true)
+        }
+    }
+
+    fun buildPayload(): ReportExportPayload = ReportExportPayload(
+        workspaceName = data.family.name,
+        isPersonal = data.isPersonalWorkspace,
+        scopeFilter = scopeFilter,
+        periodFilter = periodFilter,
+        language = language,
+        strings = s,
+        totalIncome = totalIncome,
+        totalExpense = totalExpense,
+        net = net,
+        thisMonthExpense = thisMonthExpense,
+        prevMonthExpense = prevMonthExpense,
+        prevMonthKey = prevMonthKey,
+        breakdown = breakdown,
+        accounts = data.accounts,
+        transactions = filteredTx,
+        categoriesByKey = categoryMap,
+        showDigitalNumbers = showDigitalNumbers
+    )
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val csv = viewModel.buildCsvExport(data, includeNumbers = showDigitalNumbers)
+                context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
+                Toast.makeText(context, "CSV Saved", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.localizedMessage, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isExporting = true
+                try {
+                    val payload = buildPayload()
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            ReportExporter.writePdfReport(context, payload, out)
+                        } ?: error("Unable to open output stream")
+                    }
+                    Toast.makeText(context, s.pdfSavedToast, Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(context, e.localizedMessage ?: "PDF Error", Toast.LENGTH_SHORT).show()
+                } finally {
+                    isExporting = false
+                }
+            }
+        }
+    }
+
+    val exportJpgLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("image/jpeg")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isExporting = true
+                try {
+                    val payload = buildPayload()
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            ReportExporter.writeJpgReport(context, payload, out)
+                        } ?: error("Unable to open output stream")
+                    }
+                    Toast.makeText(context, s.jpgSavedToast, Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(context, e.localizedMessage ?: "JPG Error", Toast.LENGTH_SHORT).show()
+                } finally {
+                    isExporting = false
+                }
+            }
+        }
+    }
+
+    fun shareReportFile(mimeType: String, extension: String, isPdf: Boolean) {
+        scope.launch {
+            isExporting = true
+            try {
+                val payload = buildPayload()
+                val shareUri = withContext(Dispatchers.IO) {
+                    ReportExporter.writeShareTempFile(context, extension) { out ->
+                        if (isPdf) ReportExporter.writePdfReport(context, payload, out)
+                        else ReportExporter.writeJpgReport(context, payload, out)
+                    }
+                }
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, shareUri)
+                    putExtra(Intent.EXTRA_SUBJECT, s.exportReportTitle)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val title = if (isPdf) s.sharePdfLabel else s.shareJpgLabel
+                context.startActivity(Intent.createChooser(shareIntent, title))
+            } catch (e: Exception) {
+                Toast.makeText(context, e.localizedMessage ?: "Share Error", Toast.LENGTH_SHORT).show()
+            } finally {
+                isExporting = false
+            }
         }
     }
 
@@ -435,15 +544,106 @@ fun ReportsScreen(
                         }
                     }
 
+                    HorizontalDivider()
+                    Text(
+                        text = s.exportReportTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    if (isExporting) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = s.exportingReportLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                if (viewModel.isGuestMode) viewModel.requestGuestLogin()
+                                else exportPdfLauncher.launch(ReportExporter.suggestedFileName("pdf"))
+                            },
+                            enabled = !isExporting,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("reports_export_pdf_btn")
+                        ) {
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text(s.exportPdfBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedIconButton(
+                            onClick = {
+                                if (viewModel.isGuestMode) viewModel.requestGuestLogin()
+                                else shareReportFile("application/pdf", "pdf", isPdf = true)
+                            },
+                            enabled = !isExporting,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("reports_share_pdf_btn")
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = s.sharePdfLabel)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                if (viewModel.isGuestMode) viewModel.requestGuestLogin()
+                                else exportJpgLauncher.launch(ReportExporter.suggestedFileName("jpg"))
+                            },
+                            enabled = !isExporting,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("reports_export_jpg_btn")
+                        ) {
+                            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text(s.exportJpgBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedIconButton(
+                            onClick = {
+                                if (viewModel.isGuestMode) viewModel.requestGuestLogin()
+                                else shareReportFile("image/jpeg", "jpg", isPdf = false)
+                            },
+                            enabled = !isExporting,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("reports_share_jpg_btn")
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = s.shareJpgLabel)
+                        }
+                    }
+
                     OutlinedButton(
-                        onClick = { exportCsvLauncher.launch("Expense_Manager_Report.csv") },
+                        onClick = {
+                            if (viewModel.isGuestMode) viewModel.requestGuestLogin()
+                            else exportCsvLauncher.launch("Expense_Manager_Report.csv")
+                        },
+                        enabled = !isExporting,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(48.dp)
                             .testTag("reports_export_csv_btn")
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text(s.exportCsvBtn)
+                        Text(s.exportCsvBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

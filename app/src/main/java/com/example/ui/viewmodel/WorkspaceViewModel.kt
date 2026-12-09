@@ -17,7 +17,12 @@ import com.example.data.model.DebtRecord
 import com.example.data.model.Family
 import com.example.data.model.FamilyMember
 import com.example.data.model.JoinRequest
+import com.example.data.model.isPersonalWorkspace
 import com.example.data.model.SavingsGoal
+import com.example.data.model.SplitEntryType
+import com.example.data.model.SplitExpense
+import com.example.data.model.SplitGroup
+import com.example.data.model.SplitMode
 import com.example.data.model.SyncState
 import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionType
@@ -61,6 +66,7 @@ data class CategoryBreakdownItem(
 
 data class WorkspaceData(
     val family: Family,
+    val isPersonalWorkspace: Boolean,
     val isAdmin: Boolean,
     val members: List<FamilyMember>,
     val joinRequests: List<JoinRequest>,
@@ -71,6 +77,8 @@ data class WorkspaceData(
     val budgets: List<Budget>,
     val savingsGoals: List<SavingsGoal>,
     val debts: List<DebtRecord>,
+    val splitGroups: List<SplitGroup>,
+    val splitExpenses: List<SplitExpense>,
     val syncState: SyncState,
     val hasPendingWrites: Boolean
 )
@@ -123,9 +131,17 @@ class WorkspaceViewModel(
         LedgerBundle(txSnap, budgetSnap, goalSnap, debtSnap, isOnline)
     }
 
-    val workspaceState: StateFlow<UiState<WorkspaceData>> = combine(coreStreams, ledgerStreams) { core, ledger ->
+    private val splitStreams = combine(
+        repository.observeSplitGroups(familyId),
+        repository.observeSplitExpenses(familyId)
+    ) { groupSnap, splitSnap ->
+        SplitBundle(groupSnap, splitSnap)
+    }
+
+    val workspaceState: StateFlow<UiState<WorkspaceData>> = combine(coreStreams, ledgerStreams, splitStreams) { core, ledger, split ->
         val fam = core.family ?: throw IllegalStateException("Workspace unavailable")
-        val isAdmin = currentUserId in fam.adminUids || fam.ownerId == currentUserId
+        val isPersonal = fam.isPersonalWorkspace()
+        val isAdmin = !isPersonal && (currentUserId in fam.adminUids || fam.ownerId == currentUserId)
 
         val allTx = ledger.txSnap.items
         val activeTx = allTx.filter { !it.deleted }.sortedByDescending { it.occurredAtMillis }
@@ -153,7 +169,9 @@ class WorkspaceViewModel(
             ledger.txSnap.hasPendingWrites ||
             ledger.budgetSnap.hasPendingWrites ||
             ledger.goalSnap.hasPendingWrites ||
-            ledger.debtSnap.hasPendingWrites
+            ledger.debtSnap.hasPendingWrites ||
+            split.groupSnap.hasPendingWrites ||
+            split.splitSnap.hasPendingWrites
 
         val syncState = when {
             !ledger.isOnline -> SyncState.OFFLINE
@@ -163,6 +181,7 @@ class WorkspaceViewModel(
 
         WorkspaceData(
             family = fam,
+            isPersonalWorkspace = isPersonal,
             isAdmin = isAdmin,
             members = core.members.filter { it.active },
             joinRequests = core.requests,
@@ -173,6 +192,8 @@ class WorkspaceViewModel(
             budgets = ledger.budgetSnap.items.filter { it.active },
             savingsGoals = ledger.goalSnap.items.filter { !it.deleted },
             debts = ledger.debtSnap.items.filter { !it.deleted },
+            splitGroups = split.groupSnap.items.filter { it.active }.sortedBy { it.name },
+            splitExpenses = split.splitSnap.items.filter { !it.deleted }.sortedByDescending { it.occurredAtMillis },
             syncState = syncState,
             hasPendingWrites = anyPending
         )
@@ -277,12 +298,13 @@ class WorkspaceViewModel(
         paymentMethod: String,
         occurredAtMillis: Long,
         note: String,
-        visibility: VisibilityScope
+        visibility: VisibilityScope,
+        referenceNumber: String = ""
     ) {
         viewModelScope.launch {
             val res = repository.saveTransaction(
                 family, existingId, type, amountMinor, categoryId,
-                accountId, toAccountId, paymentMethod, occurredAtMillis, note, visibility
+                accountId, toAccountId, paymentMethod, occurredAtMillis, note, visibility, referenceNumber
             )
             res.onFailure { _feedbackMessage.value = it.localizedMessage ?: "Failed to save" }
         }
@@ -316,10 +338,11 @@ class WorkspaceViewModel(
         type: AccountType,
         openingBalanceMinor: Long,
         visibility: VisibilityScope,
-        active: Boolean = true
+        active: Boolean = true,
+        accountNumber: String = ""
     ) {
         viewModelScope.launch {
-            val res = repository.saveAccount(family, existingId, name, type, openingBalanceMinor, visibility, active)
+            val res = repository.saveAccount(family, existingId, name, type, openingBalanceMinor, visibility, active, accountNumber)
             res.onFailure { _feedbackMessage.value = it.localizedMessage }
         }
     }
@@ -419,6 +442,128 @@ class WorkspaceViewModel(
         }
     }
 
+    fun saveSplitGroup(
+        family: Family,
+        existingId: String?,
+        name: String,
+        participantNames: List<String>,
+        visibility: VisibilityScope,
+        onCreated: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveSplitGroup(family, existingId, name, participantNames, visibility)
+            res.onSuccess { groupId -> onCreated(groupId) }
+                .onFailure { _feedbackMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun archiveSplitGroup(groupId: String) {
+        viewModelScope.launch {
+            val res = repository.archiveSplitGroup(familyId, groupId)
+            res.onFailure { _feedbackMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun makeSplitGroupShared(family: Family, group: SplitGroup, entries: List<SplitExpense>) {
+        viewModelScope.launch {
+            val res = repository.shareSplitGroupWithMembers(family, group, entries)
+            res.onFailure { _feedbackMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun saveSplitExpense(
+        family: Family,
+        existingId: String?,
+        groupId: String,
+        title: String,
+        amountMinor: Long,
+        paidByName: String,
+        participantNames: List<String>,
+        participantSharesMinor: List<Long>,
+        splitMode: SplitMode,
+        occurredAtMillis: Long,
+        note: String,
+        visibility: VisibilityScope,
+        alsoRecordAccountId: String? = null,
+        payerNames: List<String> = emptyList(),
+        payerAmountsMinor: List<Long> = emptyList()
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveSplitExpense(
+                family = family,
+                existingId = existingId,
+                groupId = groupId,
+                entryType = SplitEntryType.EXPENSE,
+                title = title,
+                amountMinor = amountMinor,
+                paidByName = paidByName,
+                participantNames = participantNames,
+                participantSharesMinor = participantSharesMinor,
+                splitMode = splitMode,
+                occurredAtMillis = occurredAtMillis,
+                note = note,
+                visibility = visibility,
+                payerNames = payerNames,
+                payerAmountsMinor = payerAmountsMinor
+            )
+            res.onSuccess {
+                if (existingId == null && !alsoRecordAccountId.isNullOrBlank()) {
+                    val payerSummary = if (payerNames.size > 1) payerNames.joinToString(", ") else paidByName
+                    repository.saveTransaction(
+                        family = family,
+                        existingId = null,
+                        type = TransactionType.EXPENSE,
+                        amountMinor = amountMinor,
+                        categoryId = "food",
+                        accountId = alsoRecordAccountId,
+                        toAccountId = null,
+                        paymentMethod = "Split",
+                        occurredAtMillis = occurredAtMillis,
+                        note = "$title ($payerSummary)",
+                        visibility = visibility
+                    )
+                }
+            }.onFailure { _feedbackMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun recordSplitSettlement(
+        family: Family,
+        groupId: String,
+        fromName: String,
+        toName: String,
+        amountMinor: Long,
+        visibility: VisibilityScope,
+        settlementTitle: String,
+        note: String = "$fromName -> $toName"
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveSplitExpense(
+                family = family,
+                existingId = null,
+                groupId = groupId,
+                entryType = SplitEntryType.SETTLEMENT,
+                title = settlementTitle,
+                amountMinor = amountMinor,
+                paidByName = fromName,
+                participantNames = listOf(toName),
+                participantSharesMinor = listOf(amountMinor),
+                splitMode = SplitMode.CUSTOM,
+                occurredAtMillis = System.currentTimeMillis(),
+                note = note.ifBlank { "$fromName -> $toName" },
+                visibility = visibility
+            )
+            res.onFailure { _feedbackMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun deleteSplitExpense(expenseId: String) {
+        viewModelScope.launch {
+            val res = repository.softDeleteSplitExpense(familyId, expenseId)
+            res.onFailure { _feedbackMessage.value = it.localizedMessage }
+        }
+    }
+
     fun approveJoinRequest(family: Family, req: JoinRequest) {
         viewModelScope.launch {
             val res = repository.approveJoinRequest(family, req)
@@ -440,6 +585,17 @@ class WorkspaceViewModel(
         }
     }
 
+    fun updateMemberRole(family: Family, targetUid: String, makeAdmin: Boolean) {
+        viewModelScope.launch {
+            val res = repository.updateMemberRole(family, targetUid, makeAdmin)
+            res.onFailure { _feedbackMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun showFeedback(message: String) {
+        _feedbackMessage.value = message
+    }
+
     fun regenerateInviteCode(family: Family) {
         viewModelScope.launch {
             val res = repository.regenerateInviteCode(family)
@@ -457,10 +613,11 @@ class WorkspaceViewModel(
         debts = data.debts
     )
 
-    fun buildCsvExport(data: WorkspaceData): String = repository.exportTransactionsCsv(
+    fun buildCsvExport(data: WorkspaceData, includeNumbers: Boolean = false): String = repository.exportTransactionsCsv(
         transactions = data.activeTransactions,
         accounts = data.accounts.map { it.account },
-        categories = data.categories
+        categories = data.categories,
+        includeNumbers = includeNumbers
     )
 
     fun previewBackupJson(rawJson: String) {
@@ -509,6 +666,11 @@ class WorkspaceViewModel(
         val goalSnap: SyncSnapshot<SavingsGoal>,
         val debtSnap: SyncSnapshot<DebtRecord>,
         val isOnline: Boolean
+    )
+
+    private data class SplitBundle(
+        val groupSnap: SyncSnapshot<SplitGroup>,
+        val splitSnap: SyncSnapshot<SplitExpense>
     )
 
     private companion object {

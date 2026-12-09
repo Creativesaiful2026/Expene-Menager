@@ -4,10 +4,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -153,44 +154,64 @@ fun OfflineBanner(visible: Boolean) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScopeFilterRow(
     selected: DashboardScopeFilter,
     onSelect: (DashboardScopeFilter) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showSharedChip: Boolean = true,
+    showGroupSplitChip: Boolean = false,
+    groupSplitSelected: Boolean = false,
+    onSelectGroupSplit: (() -> Unit)? = null
 ) {
     val s = LocalStrings.current
-    Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         FilterChip(
-            selected = selected == DashboardScopeFilter.ALL,
+            selected = !groupSplitSelected && selected == DashboardScopeFilter.ALL,
             onClick = { onSelect(DashboardScopeFilter.ALL) },
-            label = { Text(s.filterAll) },
+            label = { Text(s.filterAll, maxLines = 1, softWrap = false) },
             modifier = Modifier.testTag("scope_chip_all")
         )
         FilterChip(
-            selected = selected == DashboardScopeFilter.PERSONAL,
+            selected = !groupSplitSelected && selected == DashboardScopeFilter.PERSONAL,
             onClick = { onSelect(DashboardScopeFilter.PERSONAL) },
             leadingIcon = {
                 Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
             },
-            label = { Text(s.filterPersonal) },
+            label = { Text(s.filterPersonal, maxLines = 1, softWrap = false) },
             modifier = Modifier.testTag("scope_chip_personal")
         )
-        FilterChip(
-            selected = selected == DashboardScopeFilter.SHARED,
-            onClick = { onSelect(DashboardScopeFilter.SHARED) },
-            leadingIcon = {
-                Icon(Icons.Filled.Group, contentDescription = null, modifier = Modifier.size(16.dp))
-            },
-            label = { Text(s.filterShared) },
-            modifier = Modifier.testTag("scope_chip_shared")
-        )
+        if (showSharedChip) {
+            FilterChip(
+                selected = !groupSplitSelected && selected == DashboardScopeFilter.SHARED,
+                onClick = { onSelect(DashboardScopeFilter.SHARED) },
+                leadingIcon = {
+                    Icon(Icons.Filled.Group, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                label = { Text(s.filterShared, maxLines = 1, softWrap = false) },
+                modifier = Modifier.testTag("scope_chip_shared")
+            )
+        }
+        if (showGroupSplitChip && onSelectGroupSplit != null) {
+            FilterChip(
+                selected = groupSplitSelected,
+                onClick = onSelectGroupSplit,
+                leadingIcon = {
+                    Icon(Icons.Filled.Restaurant, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                label = { Text(s.homeGroupTabLabel, maxLines = 1, softWrap = false) },
+                modifier = Modifier.testTag("scope_chip_group_split")
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PeriodFilterRow(
     selected: DatePeriodFilter,
@@ -198,15 +219,16 @@ fun PeriodFilterRow(
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
-    Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         DatePeriodFilter.entries.forEach { period ->
             FilterChip(
                 selected = selected == period,
                 onClick = { onSelect(period) },
-                label = { Text(s.periodText(period)) },
+                label = { Text(s.periodText(period), maxLines = 1, softWrap = false) },
                 modifier = Modifier.testTag("period_chip_${period.name.lowercase()}")
             )
         }
@@ -331,9 +353,14 @@ fun TransactionItemCard(
                         }
                     }
                 }
-                if (tx.note.isNotBlank()) {
+                if (tx.note.isNotBlank() || tx.referenceNumber.isNotBlank()) {
+                    val maskedRef = MoneyFormatter.maskSensitiveNumber(tx.referenceNumber)
+                    val subLine = listOfNotNull(
+                        tx.note.takeIf { it.isNotBlank() },
+                        maskedRef.takeIf { it.isNotBlank() }
+                    ).joinToString(" • ")
                     Text(
-                        text = tx.note,
+                        text = subLine,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

@@ -91,6 +91,7 @@
         "familyId": { "type": "string" },
         "name": { "type": "string" },
         "accountType": { "type": "string", "enum": ["cash", "bank", "bkash", "nagad", "card", "other"] },
+        "accountNumber": { "type": "string" },
         "openingBalanceMinor": { "type": "integer" },
         "currency": { "type": "string" },
         "visibility": { "type": "string", "enum": ["personal", "shared"] },
@@ -139,6 +140,7 @@
         "toAccountId": { "type": "string" },
         "transferId": { "type": "string" },
         "paymentMethod": { "type": "string" },
+        "referenceNumber": { "type": "string" },
         "occurredAtMillis": { "type": "integer" },
         "note": { "type": "string" },
         "visibility": { "type": "string", "enum": ["personal", "shared"] },
@@ -216,6 +218,52 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["familyId", "direction", "personName", "principalMinor", "paidMinor", "note", "visibility", "settled", "deleted", "createdBy", "memberUids", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "SplitGroup": {
+      "title": "SplitGroup",
+      "description": "Shared dining or hangout group of participants (friends, roommates, or family members) for bill splitting.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "name": { "type": "string" },
+        "participantNames": { "type": "array" },
+        "visibility": { "type": "string", "enum": ["personal", "shared"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "name", "participantNames", "visibility", "active", "createdBy", "memberUids", "schemaVersion", "createdAt", "updatedAt"]
+    },
+    "SplitExpense": {
+      "title": "SplitExpense",
+      "description": "Group expense or settlement entry tracking who paid and exact integer minor shares among selected participants.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "groupId": { "type": "string" },
+        "entryType": { "type": "string", "enum": ["expense", "settlement"] },
+        "title": { "type": "string" },
+        "amountMinor": { "type": "integer" },
+        "paidByName": { "type": "string" },
+        "payerNames": { "type": "array" },
+        "payerAmountsMinor": { "type": "array" },
+        "participantNames": { "type": "array" },
+        "participantSharesMinor": { "type": "array" },
+        "splitMode": { "type": "string", "enum": ["equal", "custom"] },
+        "occurredAtMillis": { "type": "integer" },
+        "note": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["personal", "shared"] },
+        "deleted": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "schemaVersion": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "groupId", "entryType", "title", "amountMinor", "paidByName", "participantNames", "participantSharesMinor", "splitMode", "occurredAtMillis", "note", "visibility", "deleted", "createdBy", "memberUids", "schemaVersion", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -262,6 +310,14 @@
     "/families/{familyId}/debts/{debtId}": {
       "schema": { "$ref": "#/entities/DebtRecord" },
       "description": "Lent and borrowed debt records."
+    },
+    "/families/{familyId}/splitGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/SplitGroup" },
+      "description": "Group dining/shared split participant groups."
+    },
+    "/families/{familyId}/splitExpenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/SplitExpense" },
+      "description": "Group meal/bill split expenses and settlements."
     }
   }
 }

@@ -122,6 +122,7 @@ service cloud.firestore {
       return isValidId(data.familyId) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
              (data.accountType == 'cash' || data.accountType == 'bank' || data.accountType == 'bkash' || data.accountType == 'nagad' || data.accountType == 'card' || data.accountType == 'other') &&
+             (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 40)) &&
              data.openingBalanceMinor is int && data.openingBalanceMinor >= 0 && data.openingBalanceMinor <= 100000000000 &&
              data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 6 &&
              isValidVisibility(data.visibility) &&
@@ -161,6 +162,7 @@ service cloud.firestore {
              (!('transferId' in data) || (data.transferId is string && data.transferId.size() >= 1 && data.transferId.size() <= 128)) &&
              (data.type != 'transfer' || ('toAccountId' in data && data.toAccountId != data.accountId)) &&
              data.paymentMethod is string && data.paymentMethod.size() <= 40 &&
+             (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 60)) &&
              data.occurredAtMillis is int && data.occurredAtMillis > 0 &&
              data.note is string && data.note.size() <= 300 &&
              isValidVisibility(data.visibility) &&
@@ -223,6 +225,46 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidSplitGroup(data) {
+      return isValidId(data.familyId) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             isValidStringList(data.participantNames, 1, 20) &&
+             isValidVisibility(data.visibility) &&
+             data.active is bool &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isValidStringList(data.memberUids, 1, 20) &&
+             data.schemaVersion is int && data.schemaVersion == 1 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSplitExpense(data) {
+      return isValidId(data.familyId) &&
+             isValidId(data.groupId) &&
+             (data.entryType == 'expense' || data.entryType == 'settlement') &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.amountMinor is int && data.amountMinor > 0 && data.amountMinor <= 100000000000 &&
+             data.paidByName is string && data.paidByName.size() >= 1 && data.paidByName.size() <= 80 &&
+             (!('payerNames' in data) || isValidStringList(data.payerNames, 1, 20)) &&
+             (!('payerAmountsMinor' in data) || (data.payerAmountsMinor is list && 'payerNames' in data && data.payerAmountsMinor.size() == data.payerNames.size() && data.payerAmountsMinor.size() >= 1 && data.payerAmountsMinor[0] is int && data.payerAmountsMinor[0] >= 0)) &&
+             isValidStringList(data.participantNames, 1, 20) &&
+             data.participantSharesMinor is list &&
+             data.participantSharesMinor.size() == data.participantNames.size() &&
+             data.participantSharesMinor.size() >= 1 &&
+             data.participantSharesMinor[0] is int &&
+             data.participantSharesMinor[0] >= 0 &&
+             (data.splitMode == 'equal' || data.splitMode == 'custom') &&
+             data.occurredAtMillis is int && data.occurredAtMillis > 0 &&
+             data.note is string && data.note.size() <= 300 &&
+             isValidVisibility(data.visibility) &&
+             data.deleted is bool &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isValidStringList(data.memberUids, 1, 20) &&
+             data.schemaVersion is int && data.schemaVersion == 1 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- 1. USER PROFILES (Owner-Only PII) ---
     match /users/{userId} {
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
@@ -264,13 +306,16 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        isFamilyAdmin(existing().familyId) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'maxUses', 'usedCount', 'expiresAtMillis', 'adminUids', 'familyName', 'updatedAt']);
-      allow delete: if isSignedIn() && isValidId(inviteCode) && isFamilyAdmin(existing().familyId);
+      allow delete: if isSignedIn() && isValidId(inviteCode) && resource != null && isFamilyAdmin(existing().familyId);
     }
 
     // --- 3. FAMILIES & SUBCOLLECTIONS ---
     match /families/{familyId} {
       allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
-      allow get: if isSignedIn() && isValidId(familyId) && request.auth.uid in existing().memberUids;
+      allow get: if isSignedIn() && isValidId(familyId) && (
+        (resource == null && familyId == ('personal_' + request.auth.uid)) ||
+        (resource != null && request.auth.uid in existing().memberUids)
+      );
       allow create: if isSignedIn() &&
                        isValidId(familyId) &&
                        isValidFamily(incoming()) &&
@@ -358,14 +403,14 @@ service cloud.firestore {
       // Accounts
       match /accounts/{accountId} {
         allow list: if isSignedIn() && (resource.data.createdBy == request.auth.uid || (resource.data.visibility == 'shared' && request.auth.uid in resource.data.memberUids));
-        allow get: if isSignedIn() && isValidId(accountId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
+        allow get: if isSignedIn() && isValidId(accountId) && isFamilyMember(familyId) && resource != null && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
         allow create: if isSignedIn() &&
                          isValidId(accountId) &&
                          isValidAccount(incoming()) &&
                          incoming().familyId == familyId &&
                          incoming().createdBy == request.auth.uid &&
                          incoming().keys().hasAll(['familyId', 'name', 'accountType', 'openingBalanceMinor', 'currency', 'visibility', 'active', 'createdBy', 'memberUids', 'schemaVersion', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['familyId', 'name', 'accountType', 'openingBalanceMinor', 'currency', 'visibility', 'active', 'createdBy', 'memberUids', 'schemaVersion', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['familyId', 'name', 'accountType', 'accountNumber', 'openingBalanceMinor', 'currency', 'visibility', 'active', 'createdBy', 'memberUids', 'schemaVersion', 'createdAt', 'updatedAt']) &&
                          isFamilyMemberAfter(familyId);
         allow update: if isSignedIn() &&
                          isValidId(accountId) &&
@@ -376,14 +421,14 @@ service cloud.firestore {
                          incoming().schemaVersion == existing().schemaVersion &&
                          isFamilyMember(familyId) &&
                          (existing().createdBy == request.auth.uid || (existing().visibility == 'shared' && isFamilyAdmin(familyId))) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'accountType', 'openingBalanceMinor', 'visibility', 'active', 'memberUids', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'accountType', 'accountNumber', 'openingBalanceMinor', 'visibility', 'active', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(accountId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || (existing().visibility == 'shared' && isFamilyAdmin(familyId)));
       }
 
       // Categories
       match /categories/{categoryId} {
         allow list: if isSignedIn() && (resource.data.createdBy == request.auth.uid || (resource.data.visibility == 'shared' && request.auth.uid in resource.data.memberUids));
-        allow get: if isSignedIn() && isValidId(categoryId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
+        allow get: if isSignedIn() && isValidId(categoryId) && isFamilyMember(familyId) && resource != null && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
         allow create: if isSignedIn() &&
                          isValidId(categoryId) &&
                          isValidCategory(incoming()) &&
@@ -408,7 +453,7 @@ service cloud.firestore {
       // Transactions
       match /transactions/{transactionId} {
         allow list: if isSignedIn() && (resource.data.createdBy == request.auth.uid || (resource.data.visibility == 'shared' && request.auth.uid in resource.data.memberUids));
-        allow get: if isSignedIn() && isValidId(transactionId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
+        allow get: if isSignedIn() && isValidId(transactionId) && isFamilyMember(familyId) && resource != null && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
         allow create: if isSignedIn() &&
                          isValidId(transactionId) &&
                          isValidTransaction(incoming()) &&
@@ -416,7 +461,7 @@ service cloud.firestore {
                          incoming().createdBy == request.auth.uid &&
                          incoming().updatedBy == request.auth.uid &&
                          incoming().keys().hasAll(['familyId', 'type', 'amountMinor', 'currency', 'categoryId', 'accountId', 'paymentMethod', 'occurredAtMillis', 'note', 'visibility', 'deleted', 'createdBy', 'updatedBy', 'memberUids', 'schemaVersion', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['familyId', 'type', 'amountMinor', 'currency', 'categoryId', 'accountId', 'toAccountId', 'transferId', 'paymentMethod', 'occurredAtMillis', 'note', 'visibility', 'deleted', 'createdBy', 'updatedBy', 'memberUids', 'schemaVersion', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['familyId', 'type', 'amountMinor', 'currency', 'categoryId', 'accountId', 'toAccountId', 'transferId', 'paymentMethod', 'referenceNumber', 'occurredAtMillis', 'note', 'visibility', 'deleted', 'createdBy', 'updatedBy', 'memberUids', 'schemaVersion', 'createdAt', 'updatedAt']) &&
                          isFamilyMember(familyId);
         allow update: if isSignedIn() &&
                          isValidId(transactionId) &&
@@ -428,14 +473,14 @@ service cloud.firestore {
                          incoming().updatedBy == request.auth.uid &&
                          isFamilyMember(familyId) &&
                          (existing().createdBy == request.auth.uid || (existing().visibility == 'shared' && isFamilyAdmin(familyId))) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amountMinor', 'categoryId', 'accountId', 'toAccountId', 'transferId', 'paymentMethod', 'occurredAtMillis', 'note', 'visibility', 'deleted', 'updatedBy', 'memberUids', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amountMinor', 'categoryId', 'accountId', 'toAccountId', 'transferId', 'paymentMethod', 'referenceNumber', 'occurredAtMillis', 'note', 'visibility', 'deleted', 'updatedBy', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(transactionId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || (existing().visibility == 'shared' && isFamilyAdmin(familyId)));
       }
 
       // Budgets
       match /budgets/{budgetId} {
         allow list: if isSignedIn() && (resource.data.createdBy == request.auth.uid || (resource.data.visibility == 'shared' && request.auth.uid in resource.data.memberUids));
-        allow get: if isSignedIn() && isValidId(budgetId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
+        allow get: if isSignedIn() && isValidId(budgetId) && isFamilyMember(familyId) && resource != null && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
         allow create: if isSignedIn() &&
                          isValidId(budgetId) &&
                          isValidBudget(incoming()) &&
@@ -460,7 +505,7 @@ service cloud.firestore {
       // Savings Goals
       match /savingsGoals/{goalId} {
         allow list: if isSignedIn() && (resource.data.createdBy == request.auth.uid || (resource.data.visibility == 'shared' && request.auth.uid in resource.data.memberUids));
-        allow get: if isSignedIn() && isValidId(goalId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
+        allow get: if isSignedIn() && isValidId(goalId) && isFamilyMember(familyId) && resource != null && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
         allow create: if isSignedIn() &&
                          isValidId(goalId) &&
                          isValidSavingsGoal(incoming()) &&
@@ -485,7 +530,7 @@ service cloud.firestore {
       // Debts & Receivables
       match /debts/{debtId} {
         allow list: if isSignedIn() && (resource.data.createdBy == request.auth.uid || (resource.data.visibility == 'shared' && request.auth.uid in resource.data.memberUids));
-        allow get: if isSignedIn() && isValidId(debtId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
+        allow get: if isSignedIn() && isValidId(debtId) && isFamilyMember(familyId) && resource != null && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
         allow create: if isSignedIn() &&
                          isValidId(debtId) &&
                          isValidDebt(incoming()) &&
@@ -505,6 +550,57 @@ service cloud.firestore {
                          (existing().createdBy == request.auth.uid || (existing().visibility == 'shared' && isFamilyAdmin(familyId))) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['direction', 'personName', 'principalMinor', 'paidMinor', 'dueDateMillis', 'note', 'visibility', 'settled', 'deleted', 'memberUids', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(debtId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || (existing().visibility == 'shared' && isFamilyAdmin(familyId)));
+      }
+
+      // Group Bill Split Groups
+      match /splitGroups/{groupId} {
+        allow list: if isSignedIn() && (resource.data.createdBy == request.auth.uid || (resource.data.visibility == 'shared' && request.auth.uid in resource.data.memberUids));
+        allow get: if isSignedIn() && isValidId(groupId) && isFamilyMember(familyId) && resource != null && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
+        allow create: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidSplitGroup(incoming()) &&
+                         incoming().familyId == familyId &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().keys().hasAll(['familyId', 'name', 'participantNames', 'visibility', 'active', 'createdBy', 'memberUids', 'schemaVersion', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['familyId', 'name', 'participantNames', 'visibility', 'active', 'createdBy', 'memberUids', 'schemaVersion', 'createdAt', 'updatedAt']) &&
+                         isFamilyMember(familyId);
+        allow update: if isSignedIn() &&
+                         isValidId(groupId) &&
+                         isValidSplitGroup(incoming()) &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().schemaVersion == existing().schemaVersion &&
+                         isFamilyMember(familyId) &&
+                         (existing().createdBy == request.auth.uid || (existing().visibility == 'shared' && isFamilyAdmin(familyId))) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'participantNames', 'visibility', 'active', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(groupId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || (existing().visibility == 'shared' && isFamilyAdmin(familyId)));
+      }
+
+      // Group Bill Split Expenses & Settlements
+      match /splitExpenses/{expenseId} {
+        allow list: if isSignedIn() && (resource.data.createdBy == request.auth.uid || (resource.data.visibility == 'shared' && request.auth.uid in resource.data.memberUids));
+        allow get: if isSignedIn() && isValidId(expenseId) && isFamilyMember(familyId) && resource != null && (existing().createdBy == request.auth.uid || existing().visibility == 'shared');
+        allow create: if isSignedIn() &&
+                         isValidId(expenseId) &&
+                         isValidSplitExpense(incoming()) &&
+                         incoming().familyId == familyId &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().keys().hasAll(['familyId', 'groupId', 'entryType', 'title', 'amountMinor', 'paidByName', 'participantNames', 'participantSharesMinor', 'splitMode', 'occurredAtMillis', 'note', 'visibility', 'deleted', 'createdBy', 'memberUids', 'schemaVersion', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['familyId', 'groupId', 'entryType', 'title', 'amountMinor', 'paidByName', 'payerNames', 'payerAmountsMinor', 'participantNames', 'participantSharesMinor', 'splitMode', 'occurredAtMillis', 'note', 'visibility', 'deleted', 'createdBy', 'memberUids', 'schemaVersion', 'createdAt', 'updatedAt']) &&
+                         isFamilyMember(familyId);
+        allow update: if isSignedIn() &&
+                         isValidId(expenseId) &&
+                         isValidSplitExpense(incoming()) &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().groupId == existing().groupId &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().schemaVersion == existing().schemaVersion &&
+                         isFamilyMember(familyId) &&
+                         (existing().createdBy == request.auth.uid || (existing().visibility == 'shared' && isFamilyAdmin(familyId))) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['entryType', 'title', 'amountMinor', 'paidByName', 'payerNames', 'payerAmountsMinor', 'participantNames', 'participantSharesMinor', 'splitMode', 'occurredAtMillis', 'note', 'visibility', 'deleted', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(expenseId) && isFamilyMember(familyId) && (existing().createdBy == request.auth.uid || (existing().visibility == 'shared' && isFamilyAdmin(familyId)));
       }
     }
   }

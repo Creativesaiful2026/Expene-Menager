@@ -4,6 +4,19 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,30 +33,47 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -60,10 +90,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -75,12 +107,16 @@ import com.example.core.AppLanguage
 import com.example.core.ConnectivityObserver
 import com.example.core.LocalStrings
 import com.example.core.stringsFor
+import com.example.data.model.Family
+import com.example.data.model.SplitExpense
 import com.example.data.model.SyncState
 import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionType
 import com.example.data.model.UiState
 import com.example.data.repository.ExpenseRepository
 import com.example.data.repository.PreferencesRepository
+import com.example.ui.components.CustomBottomNavigationBar
+import com.example.ui.components.NavTabSpec
 import com.example.ui.components.OfflineBanner
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.screens.AddTransactionSheet
@@ -91,10 +127,12 @@ import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsAndMoreScreen
 import com.example.ui.screens.SettingsSubScreen
 import com.example.ui.screens.TransactionsScreen
-import com.example.ui.screens.WorkspaceOnboardingScreen
 import com.example.ui.screens.signOutUser
+import com.example.ui.theme.AppThemePalette
+import com.example.ui.theme.BottomNavStyle
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.ExpenseManagerTheme
+import com.example.ui.theme.HeroCardStyle
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.TransferBlue
@@ -102,6 +140,7 @@ import com.example.ui.viewmodel.SessionViewModel
 import com.example.ui.viewmodel.WorkspaceData
 import com.example.ui.viewmodel.WorkspaceViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -131,8 +170,55 @@ fun ExpenseManagerApp() {
     val prefsRepo = remember(context) { PreferencesRepository(context) }
     val language by prefsRepo.languageFlow.collectAsStateWithLifecycle(initialValue = AppLanguage.BN)
     val themeMode by prefsRepo.themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+    val themePalette by prefsRepo.themePaletteFlow.collectAsStateWithLifecycle(initialValue = AppThemePalette.EMERALD)
+    val heroCardStyle by prefsRepo.heroCardStyleFlow.collectAsStateWithLifecycle(initialValue = HeroCardStyle.GRADIENT_WAVE)
+    val bottomNavStyle by prefsRepo.bottomNavStyleFlow.collectAsStateWithLifecycle(initialValue = BottomNavStyle.SPOTLIGHT_GLOW)
     val scope = rememberCoroutineScope()
 
+    val isFirebaseInitialized = remember(context) {
+        runCatching {
+            FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+        }.getOrDefault(false)
+    }
+
+    CompositionLocalProvider(LocalStrings provides stringsFor(language)) {
+        ExpenseManagerTheme(themeMode = themeMode, themePalette = themePalette) {
+            if (!isFirebaseInitialized) {
+                FirebaseSetupMissingScreen(
+                    language = language,
+                    onToggleLanguage = {
+                        val next = if (language == AppLanguage.BN) AppLanguage.EN else AppLanguage.BN
+                        scope.launch { prefsRepo.setLanguage(next) }
+                    }
+                )
+            } else {
+                FirebaseAuthenticatedRoot(
+                    language = language,
+                    themeMode = themeMode,
+                    themePalette = themePalette,
+                    heroCardStyle = heroCardStyle,
+                    bottomNavStyle = bottomNavStyle,
+                    prefsRepo = prefsRepo,
+                    onToggleLanguage = {
+                        val next = if (language == AppLanguage.BN) AppLanguage.EN else AppLanguage.BN
+                        scope.launch { prefsRepo.setLanguage(next) }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FirebaseAuthenticatedRoot(
+    language: AppLanguage,
+    themeMode: ThemeMode,
+    themePalette: AppThemePalette,
+    heroCardStyle: HeroCardStyle,
+    bottomNavStyle: BottomNavStyle,
+    prefsRepo: PreferencesRepository,
+    onToggleLanguage: () -> Unit
+) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -142,27 +228,95 @@ fun ExpenseManagerApp() {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    CompositionLocalProvider(LocalStrings provides stringsFor(language)) {
-        ExpenseManagerTheme(themeMode = themeMode) {
-            val user = currentUser
-            if (user == null) {
-                AuthScreen(
-                    language = language,
-                    onToggleLanguage = {
-                        val next = if (language == AppLanguage.BN) AppLanguage.EN else AppLanguage.BN
-                        scope.launch { prefsRepo.setLanguage(next) }
-                    },
-                    onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-                )
-            } else {
-                key(user.uid) {
-                    AuthenticatedSessionHost(
-                        user = user,
-                        language = language,
-                        themeMode = themeMode,
-                        prefsRepo = prefsRepo
-                    )
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(
+            language = language,
+            onToggleLanguage = onToggleLanguage,
+            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+        )
+    } else {
+        key(user.uid) {
+            AuthenticatedSessionHost(
+                user = user,
+                language = language,
+                themeMode = themeMode,
+                themePalette = themePalette,
+                heroCardStyle = heroCardStyle,
+                bottomNavStyle = bottomNavStyle,
+                prefsRepo = prefsRepo
+            )
+        }
+    }
+}
+
+@Composable
+private fun FirebaseSetupMissingScreen(
+    language: AppLanguage,
+    onToggleLanguage: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OutlinedButton(onClick = onToggleLanguage) {
+                        Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (language == AppLanguage.BN) "English" else "বাংলা")
+                    }
                 }
+
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Text(
+                            text = if (language == AppLanguage.BN) "Firebase কনফিগারেশন পাওয়া যায়নি" else "Firebase Configuration Missing",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = if (language == AppLanguage.BN) {
+                                "এই APK বিল্ডে google-services.json যুক্ত ছিল না বলে লগইন ও ক্লাউড ডাটাবেস চালু করা যায়নি।\n\nGitHub Actions থেকে কাজ করা APK বানাতে GitHub Repo Settings → Secrets and variables → Actions-এ GOOGLE_SERVICES_JSON ও DEBUG_KEYSTORE_BASE64 যোগ করে আবার বিল্ড করুন (অথবা AI Studio থেকে সরাসরি APK ডাউনলোড করুন)।"
+                            } else {
+                                "This APK was built without app/google-services.json, so Firebase Auth and Firestore are not configured.\n\nAdd GOOGLE_SERVICES_JSON and DEBUG_KEYSTORE_BASE64 in GitHub Repository Settings → Secrets and variables → Actions and re-run Build Android APK, or export the APK directly from AI Studio."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(Modifier.size(16.dp))
             }
         }
     }
@@ -173,6 +327,9 @@ private fun AuthenticatedSessionHost(
     user: FirebaseUser,
     language: AppLanguage,
     themeMode: ThemeMode,
+    themePalette: AppThemePalette,
+    heroCardStyle: HeroCardStyle,
+    bottomNavStyle: BottomNavStyle,
     prefsRepo: PreferencesRepository
 ) {
     val context = LocalContext.current
@@ -195,8 +352,11 @@ private fun AuthenticatedSessionHost(
 
     val bootstrapState by sessionVm.bootstrapState.collectAsStateWithLifecycle()
     val isBusy by sessionVm.isBusy.collectAsStateWithLifecycle()
+    val isProvisioningPersonal by sessionVm.isProvisioningPersonal.collectAsStateWithLifecycle()
     val actionMessage by sessionVm.actionMessage.collectAsStateWithLifecycle()
-    val joinSentFamily by sessionVm.joinRequestSentFamily.collectAsStateWithLifecycle()
+    val pendingJoinFamily by sessionVm.pendingJoinFamily.collectAsStateWithLifecycle()
+    var pendingReturnTab by remember { mutableStateOf<MainTab?>(null) }
+    var pendingReturnSettingsSub by remember { mutableStateOf<SettingsSubScreen?>(null) }
     val s = LocalStrings.current
 
     when (val state = bootstrapState) {
@@ -221,6 +381,22 @@ private fun AuthenticatedSessionHost(
             val activeFamily = families.firstOrNull { it.id == profile?.activeFamilyId }
                 ?: families.firstOrNull()
 
+            // Automatically start every signed-in user in their Personal Workspace (no forced role/family setup)
+            LaunchedEffect(user.uid, families.isEmpty()) {
+                if (families.isEmpty()) {
+                    sessionVm.ensurePersonalWorkspaceOnFirstLogin(s.personalWorkspaceTitle)
+                }
+            }
+
+            // Auto-switch into newly approved family when Admin approves join request
+            LaunchedEffect(families, pendingJoinFamily) {
+                val pendingId = pendingJoinFamily?.first
+                if (!pendingId.isNullOrBlank() && families.any { it.id == pendingId }) {
+                    sessionVm.switchActiveFamily(pendingId)
+                    sessionVm.clearPendingJoinRequest()
+                }
+            }
+
             // Sync remote profile prefs into DataStore if present
             LaunchedEffect(profile?.language, profile?.themeMode) {
                 profile?.let {
@@ -230,25 +406,78 @@ private fun AuthenticatedSessionHost(
             }
 
             if (activeFamily == null) {
-                WorkspaceOnboardingScreen(
-                    userDisplayName = user.displayName ?: "User",
-                    language = language,
-                    isBusy = isBusy,
-                    errorMessage = actionMessage,
-                    joinRequestSentFamily = joinSentFamily,
-                    onCreateWorkspace = sessionVm::createWorkspace,
-                    onSendJoinRequest = sessionVm::sendJoinRequest,
-                    onSignOut = { signOutUser(credentialManager, scope) }
-                )
+                if (isProvisioningPersonal || actionMessage == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(actionMessage ?: "", color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                            Button(
+                                onClick = {
+                                    sessionVm.ensurePersonalWorkspaceOnFirstLogin(s.personalWorkspaceTitle, forceRetry = true)
+                                },
+                                enabled = !isBusy
+                            ) {
+                                Text(s.retryBtn)
+                            }
+                            OutlinedButton(onClick = { signOutUser(credentialManager, scope) }) {
+                                Text(s.signOutBtn)
+                            }
+                        }
+                    }
+                }
             } else {
                 key("${user.uid}_${activeFamily.id}") {
+                    val startTab = remember(activeFamily.id) { pendingReturnTab ?: MainTab.HOME }
+                    val startSub = remember(activeFamily.id) { pendingReturnSettingsSub ?: SettingsSubScreen.HUB }
+                    LaunchedEffect(activeFamily.id) {
+                        pendingReturnTab = null
+                        pendingReturnSettingsSub = null
+                    }
                     WorkspaceMainShell(
                         user = user,
                         familyId = activeFamily.id,
+                        allFamilies = families,
+                        pendingJoinFamilyName = pendingJoinFamily?.second,
                         language = language,
                         themeMode = themeMode,
+                        themePalette = themePalette,
+                        heroCardStyle = heroCardStyle,
+                        bottomNavStyle = bottomNavStyle,
+                        initialTab = startTab,
+                        initialSettingsSubScreen = startSub,
                         onChangeLanguage = sessionVm::setLanguage,
                         onChangeTheme = sessionVm::setThemeMode,
+                        onChangeThemePalette = { pal -> scope.launch { prefsRepo.setThemePalette(pal) } },
+                        onChangeHeroCardStyle = { style -> scope.launch { prefsRepo.setHeroCardStyle(style) } },
+                        onChangeBottomNavStyle = { style -> scope.launch { prefsRepo.setBottomNavStyle(style) } },
+                        onSwitchFamily = sessionVm::switchActiveFamily,
+                        onSwitchFamilyFromGroupSplit = { targetFamilyId ->
+                            pendingReturnTab = MainTab.SETTINGS
+                            pendingReturnSettingsSub = SettingsSubScreen.GROUP_SPLIT
+                            sessionVm.switchActiveFamily(targetFamilyId)
+                        },
+                        onSendJoinRequest = sessionVm::sendJoinRequest,
+                        onCreateWorkspace = sessionVm::createWorkspace,
+                        onPromoteGroupToShared = { workspaceName, groupName, participants, entries, cb ->
+                            pendingReturnTab = MainTab.SETTINGS
+                            pendingReturnSettingsSub = SettingsSubScreen.GROUP_SPLIT
+                            sessionVm.promoteSplitGroupToSharedWorkspace(workspaceName, groupName, participants, entries) { ok, info ->
+                                if (!ok) {
+                                    pendingReturnTab = null
+                                    pendingReturnSettingsSub = null
+                                }
+                                cb(ok, info)
+                            }
+                        },
+                        onOpenPersonalWorkspace = { cb ->
+                            sessionVm.openOrCreatePersonalWorkspace(s.personalWorkspaceTitle, cb)
+                        },
                         onSignOut = { signOutUser(credentialManager, scope) }
                     )
                 }
@@ -262,10 +491,26 @@ private fun AuthenticatedSessionHost(
 private fun WorkspaceMainShell(
     user: FirebaseUser,
     familyId: String,
+    allFamilies: List<Family>,
+    pendingJoinFamilyName: String?,
     language: AppLanguage,
     themeMode: ThemeMode,
+    themePalette: AppThemePalette,
+    heroCardStyle: HeroCardStyle,
+    bottomNavStyle: BottomNavStyle,
+    initialTab: MainTab = MainTab.HOME,
+    initialSettingsSubScreen: SettingsSubScreen = SettingsSubScreen.HUB,
     onChangeLanguage: (AppLanguage) -> Unit,
     onChangeTheme: (ThemeMode) -> Unit,
+    onChangeThemePalette: (AppThemePalette) -> Unit,
+    onChangeHeroCardStyle: (HeroCardStyle) -> Unit,
+    onChangeBottomNavStyle: (BottomNavStyle) -> Unit,
+    onSwitchFamily: (String) -> Unit,
+    onSwitchFamilyFromGroupSplit: (String) -> Unit,
+    onSendJoinRequest: (String, (Boolean, String) -> Unit) -> Unit,
+    onCreateWorkspace: (String, (Boolean, String) -> Unit) -> Unit,
+    onPromoteGroupToShared: (String, String, List<String>, List<SplitExpense>, (Boolean, String) -> Unit) -> Unit,
+    onOpenPersonalWorkspace: ((Boolean, String) -> Unit) -> Unit,
     onSignOut: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -302,19 +547,19 @@ private fun WorkspaceMainShell(
         }
     }
 
-    var currentTab by remember { mutableStateOf(MainTab.HOME) }
-    var settingsSubScreen by remember { mutableStateOf(SettingsSubScreen.HUB) }
+    var currentTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var settingsSubScreen by remember(initialSettingsSubScreen) { mutableStateOf(initialSettingsSubScreen) }
     var showFabMenu by remember { mutableStateOf(false) }
     var sheetType by remember { mutableStateOf<TransactionType?>(null) }
     var editingTx by remember { mutableStateOf<TransactionRecord?>(null) }
     var showPendingSignOutDialog by remember { mutableStateOf(false) }
 
-    val navItems: List<Triple<MainTab, String, ImageVector>> = listOf(
-        Triple(MainTab.HOME, s.navHome, Icons.Filled.Home),
-        Triple(MainTab.TRANSACTIONS, s.navTransactions, Icons.AutoMirrored.Filled.ReceiptLong),
-        Triple(MainTab.BUDGET, s.navBudget, Icons.Filled.PieChart),
-        Triple(MainTab.REPORTS, s.navReports, Icons.Filled.BarChart),
-        Triple(MainTab.SETTINGS, s.navSettings, Icons.Filled.Settings)
+    val navItems = listOf(
+        NavTabSpec(MainTab.HOME, s.navHome, Icons.Filled.Home, Icons.Outlined.Home),
+        NavTabSpec(MainTab.TRANSACTIONS, s.navTransactions, Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
+        NavTabSpec(MainTab.BUDGET, s.navBudget, Icons.Filled.PieChart, Icons.Outlined.PieChart),
+        NavTabSpec(MainTab.REPORTS, s.navReports, Icons.Filled.Analytics, Icons.Outlined.Analytics),
+        NavTabSpec(MainTab.SETTINGS, s.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings)
     )
 
     val successData = (workspaceState as? UiState.Success<WorkspaceData>)?.data
@@ -343,10 +588,10 @@ private fun WorkspaceMainShell(
             initialType = sheetType ?: TransactionType.EXPENSE,
             editingTx = editingTx,
             onDismiss = { sheetType = null; editingTx = null },
-            onSave = { existingId, type, amountMinor, catId, accId, toAccId, payMethod, occurredAt, note, vis ->
+            onSave = { existingId, type, amountMinor, catId, accId, toAccId, payMethod, occurredAt, note, vis, refNumber ->
                 workspaceVm.saveTransaction(
                     successData.family, existingId, type, amountMinor, catId,
-                    accId, toAccId, payMethod, occurredAt, note, vis
+                    accId, toAccId, payMethod, occurredAt, note, vis, refNumber
                 )
                 sheetType = null
                 editingTx = null
@@ -363,19 +608,41 @@ private fun WorkspaceMainShell(
             topBar = {
                 TopAppBar(
                     title = {
-                        Text(
-                            text = when (currentTab) {
-                                MainTab.HOME -> s.appName
-                                MainTab.TRANSACTIONS -> s.navTransactions
-                                MainTab.BUDGET -> s.navBudget
-                                MainTab.REPORTS -> s.navReports
-                                MainTab.SETTINGS -> s.navSettings
+                        AnimatedContent(
+                            targetState = currentTab,
+                            transitionSpec = {
+                                (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 4 }) togetherWith
+                                    (fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 4 })
                             },
-                            fontWeight = FontWeight.Bold
-                        )
+                            label = "topbar_title_transition"
+                        ) { tab ->
+                            Text(
+                                text = when (tab) {
+                                    MainTab.HOME -> s.appName
+                                    MainTab.TRANSACTIONS -> s.navTransactions
+                                    MainTab.BUDGET -> s.navBudget
+                                    MainTab.REPORTS -> s.navReports
+                                    MainTab.SETTINGS -> s.navSettings
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     },
                     actions = {
                         if (successData != null) {
+                            IconButton(
+                                onClick = {
+                                    settingsSubScreen = SettingsSubScreen.USER_GUIDE
+                                    currentTab = MainTab.SETTINGS
+                                },
+                                modifier = Modifier.testTag("topbar_user_guide_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                    contentDescription = s.userGuideTitle,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             SyncStatusPill(
                                 syncState = successData.syncState,
                                 modifier = Modifier.padding(end = 12.dp)
@@ -421,26 +688,31 @@ private fun WorkspaceMainShell(
                                 onClick = { showFabMenu = false; sheetType = TransactionType.TRANSFER },
                                 modifier = Modifier.testTag("fab_add_transfer")
                             )
+                            DropdownMenuItem(
+                                text = { Text(s.groupSplitTitle, fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = { Icon(Icons.Filled.Restaurant, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                onClick = {
+                                    showFabMenu = false
+                                    settingsSubScreen = SettingsSubScreen.GROUP_SPLIT
+                                    currentTab = MainTab.SETTINGS
+                                },
+                                modifier = Modifier.testTag("fab_group_split")
+                            )
                         }
                     }
                 }
             },
             bottomBar = {
                 if (!isWide) {
-                    NavigationBar {
-                        navItems.forEach { (tab, label, icon) ->
-                            NavigationBarItem(
-                                selected = currentTab == tab,
-                                onClick = {
-                                    if (tab == MainTab.SETTINGS) settingsSubScreen = SettingsSubScreen.HUB
-                                    currentTab = tab
-                                },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
-                            )
+                    CustomBottomNavigationBar(
+                        style = bottomNavStyle,
+                        items = navItems,
+                        selectedTab = currentTab,
+                        onSelectTab = { targetTab ->
+                            if (targetTab == MainTab.SETTINGS) settingsSubScreen = SettingsSubScreen.HUB
+                            currentTab = targetTab
                         }
-                    }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -450,16 +722,42 @@ private fun WorkspaceMainShell(
                     .padding(innerPadding)
             ) {
                 if (isWide) {
-                    NavigationRail {
-                        navItems.forEach { (tab, label, icon) ->
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        navItems.forEach { item ->
+                            val isSelected = currentTab == item.tab
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (isSelected) 1.12f else 1.0f,
+                                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                                label = "rail_scale_${item.tab.name}"
+                            )
                             NavigationRailItem(
-                                selected = currentTab == tab,
+                                selected = isSelected,
                                 onClick = {
-                                    if (tab == MainTab.SETTINGS) settingsSubScreen = SettingsSubScreen.HUB
-                                    currentTab = tab
+                                    if (item.tab == MainTab.SETTINGS) settingsSubScreen = SettingsSubScreen.HUB
+                                    currentTab = item.tab
                                 },
-                                icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label) }
+                                icon = {
+                                    Icon(
+                                        imageVector = if (isSelected) item.filledIcon else item.outlinedIcon,
+                                        contentDescription = item.label,
+                                        modifier = Modifier.scale(iconScale)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        item.label,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                )
                             )
                         }
                     }
@@ -496,70 +794,105 @@ private fun WorkspaceMainShell(
                             }
                             is UiState.Success -> {
                                 val data = st.data
-                                when (currentTab) {
-                                    MainTab.HOME -> DashboardScreen(
-                                        data = data,
-                                        viewModel = workspaceVm,
-                                        language = language,
-                                        scopeFilter = scopeFilter,
-                                        periodFilter = periodFilter,
-                                        onEditTransaction = { editingTx = it },
-                                        onSeeAllTransactions = { currentTab = MainTab.TRANSACTIONS },
-                                        onOpenBudgets = { currentTab = MainTab.BUDGET },
-                                        onOpenSavings = {
-                                            settingsSubScreen = SettingsSubScreen.SAVINGS
-                                            currentTab = MainTab.SETTINGS
-                                        },
-                                        onOpenDebts = {
-                                            settingsSubScreen = SettingsSubScreen.DEBTS
-                                            currentTab = MainTab.SETTINGS
-                                        }
-                                    )
-                                    MainTab.TRANSACTIONS -> TransactionsScreen(
-                                        data = data,
-                                        viewModel = workspaceVm,
-                                        language = language,
-                                        scopeFilter = scopeFilter,
-                                        periodFilter = periodFilter,
-                                        searchQuery = searchQuery,
-                                        typeFilter = txTypeFilter,
-                                        onEditTransaction = { editingTx = it },
-                                        onSoftDeleteTransaction = { workspaceVm.softDeleteTransaction(it.id) }
-                                    )
-                                    MainTab.BUDGET -> BudgetScreen(
-                                        data = data,
-                                        viewModel = workspaceVm,
-                                        language = language,
-                                        selectedMonthKey = selectedMonthKey
-                                    )
-                                    MainTab.REPORTS -> ReportsScreen(
-                                        data = data,
-                                        viewModel = workspaceVm,
-                                        language = language,
-                                        scopeFilter = scopeFilter,
-                                        periodFilter = periodFilter
-                                    )
-                                    MainTab.SETTINGS -> SettingsAndMoreScreen(
-                                        data = data,
-                                        viewModel = workspaceVm,
-                                        userDisplayName = user.displayName ?: "User",
-                                        userEmail = user.email ?: "",
-                                        userPhotoUrl = user.photoUrl?.toString(),
-                                        currentUserId = user.uid,
-                                        language = language,
-                                        themeMode = themeMode,
-                                        backupPreview = backupPreview,
-                                        initialSubScreen = settingsSubScreen,
-                                        onChangeLanguage = onChangeLanguage,
-                                        onChangeTheme = onChangeTheme,
-                                        onRequestSignOut = {
-                                            if (data.hasPendingWrites) {
-                                                showPendingSignOutDialog = true
-                                            } else {
-                                                onSignOut()
+                                AnimatedContent(
+                                    targetState = currentTab,
+                                    transitionSpec = {
+                                        val forward = targetState.ordinal >= initialState.ordinal
+                                        (slideInHorizontally(
+                                            animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                            initialOffsetX = { fullWidth -> if (forward) fullWidth / 6 else -fullWidth / 6 }
+                                        ) + fadeIn(tween(240))) togetherWith (slideOutHorizontally(
+                                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                            targetOffsetX = { fullWidth -> if (forward) -fullWidth / 8 else fullWidth / 8 }
+                                        ) + fadeOut(tween(180)))
+                                    },
+                                    label = "workspace_tab_transition"
+                                ) { tab ->
+                                    when (tab) {
+                                        MainTab.HOME -> DashboardScreen(
+                                            data = data,
+                                            viewModel = workspaceVm,
+                                            language = language,
+                                            scopeFilter = scopeFilter,
+                                            periodFilter = periodFilter,
+                                            heroCardStyle = heroCardStyle,
+                                            userDisplayName = user.displayName ?: "User",
+                                            onEditTransaction = { editingTx = it },
+                                            onSeeAllTransactions = { currentTab = MainTab.TRANSACTIONS },
+                                            onOpenBudgets = { currentTab = MainTab.BUDGET },
+                                            onOpenSavings = {
+                                                settingsSubScreen = SettingsSubScreen.SAVINGS
+                                                currentTab = MainTab.SETTINGS
+                                            },
+                                            onOpenDebts = {
+                                                settingsSubScreen = SettingsSubScreen.DEBTS
+                                                currentTab = MainTab.SETTINGS
+                                            },
+                                            onOpenGroupSplit = {
+                                                settingsSubScreen = SettingsSubScreen.GROUP_SPLIT
+                                                currentTab = MainTab.SETTINGS
                                             }
-                                        }
-                                    )
+                                        )
+                                        MainTab.TRANSACTIONS -> TransactionsScreen(
+                                            data = data,
+                                            viewModel = workspaceVm,
+                                            language = language,
+                                            scopeFilter = scopeFilter,
+                                            periodFilter = periodFilter,
+                                            searchQuery = searchQuery,
+                                            typeFilter = txTypeFilter,
+                                            onEditTransaction = { editingTx = it },
+                                            onSoftDeleteTransaction = { workspaceVm.softDeleteTransaction(it.id) }
+                                        )
+                                        MainTab.BUDGET -> BudgetScreen(
+                                            data = data,
+                                            viewModel = workspaceVm,
+                                            language = language,
+                                            selectedMonthKey = selectedMonthKey
+                                        )
+                                        MainTab.REPORTS -> ReportsScreen(
+                                            data = data,
+                                            viewModel = workspaceVm,
+                                            language = language,
+                                            scopeFilter = scopeFilter,
+                                            periodFilter = periodFilter
+                                        )
+                                        MainTab.SETTINGS -> SettingsAndMoreScreen(
+                                            data = data,
+                                            viewModel = workspaceVm,
+                                            userDisplayName = user.displayName ?: "User",
+                                            userEmail = user.email ?: "",
+                                            userPhotoUrl = user.photoUrl?.toString(),
+                                            currentUserId = user.uid,
+                                            allFamilies = allFamilies,
+                                            pendingJoinFamilyName = pendingJoinFamilyName,
+                                            language = language,
+                                            themeMode = themeMode,
+                                            themePalette = themePalette,
+                                            heroCardStyle = heroCardStyle,
+                                            bottomNavStyle = bottomNavStyle,
+                                            backupPreview = backupPreview,
+                                            initialSubScreen = settingsSubScreen,
+                                            onChangeLanguage = onChangeLanguage,
+                                            onChangeTheme = onChangeTheme,
+                                            onChangeThemePalette = onChangeThemePalette,
+                                            onChangeHeroCardStyle = onChangeHeroCardStyle,
+                                            onChangeBottomNavStyle = onChangeBottomNavStyle,
+                                            onSwitchFamily = onSwitchFamily,
+                                            onSwitchFamilyFromGroupSplit = onSwitchFamilyFromGroupSplit,
+                                            onSendJoinRequest = onSendJoinRequest,
+                                            onCreateWorkspace = onCreateWorkspace,
+                                            onPromoteGroupToShared = onPromoteGroupToShared,
+                                            onOpenPersonalWorkspace = onOpenPersonalWorkspace,
+                                            onRequestSignOut = {
+                                                if (data.hasPendingWrites) {
+                                                    showPendingSignOutDialog = true
+                                                } else {
+                                                    onSignOut()
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }

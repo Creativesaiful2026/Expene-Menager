@@ -460,3 +460,291 @@ test("Budgets, Savings Goals, and Debts enforce schema bounds and ownership", as
     })
   );
 });
+
+test("Group Split groups and expenses enforce schema parity, participant bounds, and isolation", async () => {
+  await seedFamilyWithAliceAndBob();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = tsPast();
+
+  // Alice creates a 5-person dining group (shared)
+  await assertSucceeds(
+    aliceDb.collection("families").doc(FAMILY_ID).collection("splitGroups").doc("grp_1").set({
+      familyId: FAMILY_ID,
+      name: "Mess Dining",
+      participantNames: ["Alice", "Bob", "Karim", "Hasan", "Arif"],
+      visibility: "shared",
+      active: true,
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      schemaVersion: 1,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Bob can read shared group and add a split expense for 3 selected participants out of 5
+  await assertSucceeds(bobDb.collection("families").doc(FAMILY_ID).collection("splitGroups").doc("grp_1").get());
+  await assertSucceeds(
+    bobDb.collection("families").doc(FAMILY_ID).collection("splitExpenses").doc("sp_1").set({
+      familyId: FAMILY_ID,
+      groupId: "grp_1",
+      entryType: "expense",
+      title: "Lunch",
+      amountMinor: 90000,
+      paidByName: "Bob",
+      participantNames: ["Bob", "Karim", "Hasan"],
+      participantSharesMinor: [30000, 30000, 30000],
+      splitMode: "equal",
+      occurredAtMillis: Date.now() - 1000,
+      note: "3 people ate",
+      visibility: "shared",
+      deleted: false,
+      createdBy: BOB_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      schemaVersion: 1,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Reject mismatched participantNames vs participantSharesMinor lengths
+  await assertFails(
+    aliceDb.collection("families").doc(FAMILY_ID).collection("splitExpenses").doc("sp_bad").set({
+      familyId: FAMILY_ID,
+      groupId: "grp_1",
+      entryType: "expense",
+      title: "Dinner",
+      amountMinor: 50000,
+      paidByName: "Alice",
+      participantNames: ["Alice", "Bob"],
+      participantSharesMinor: [50000],
+      splitMode: "equal",
+      occurredAtMillis: Date.now() - 1000,
+      note: "",
+      visibility: "shared",
+      deleted: false,
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      schemaVersion: 1,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Charlie (outsider) cannot read or write splitGroups or splitExpenses
+  await assertFails(charlieDb.collection("families").doc(FAMILY_ID).collection("splitGroups").doc("grp_1").get());
+  await assertFails(charlieDb.collection("families").doc(FAMILY_ID).collection("splitExpenses").doc("sp_1").get());
+
+  // Multi-payer split expense succeeds when payerNames & payerAmountsMinor match length
+  await assertSucceeds(
+    aliceDb.collection("families").doc(FAMILY_ID).collection("splitExpenses").doc("sp_multi").set({
+      familyId: FAMILY_ID,
+      groupId: "grp_1",
+      entryType: "expense",
+      title: "Group Dinner",
+      amountMinor: 100000,
+      paidByName: "Alice, Bob",
+      payerNames: ["Alice", "Bob"],
+      payerAmountsMinor: [60000, 40000],
+      participantNames: ["Alice", "Bob", "Karim", "Hasan"],
+      participantSharesMinor: [25000, 25000, 25000, 25000],
+      splitMode: "equal",
+      occurredAtMillis: Date.now() - 1000,
+      note: "2 people paid",
+      visibility: "shared",
+      deleted: false,
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      schemaVersion: 1,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Reject mismatched payerNames vs payerAmountsMinor lengths
+  await assertFails(
+    aliceDb.collection("families").doc(FAMILY_ID).collection("splitExpenses").doc("sp_multi_bad").set({
+      familyId: FAMILY_ID,
+      groupId: "grp_1",
+      entryType: "expense",
+      title: "Bad Dinner",
+      amountMinor: 100000,
+      paidByName: "Alice, Bob",
+      payerNames: ["Alice", "Bob"],
+      payerAmountsMinor: [100000],
+      participantNames: ["Alice", "Bob"],
+      participantSharesMinor: [50000, 50000],
+      splitMode: "equal",
+      occurredAtMillis: Date.now() - 1000,
+      note: "",
+      visibility: "shared",
+      deleted: false,
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      schemaVersion: 1,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Optional accountNumber & referenceNumber on Account & TransactionRecord succeed
+  await assertSucceeds(
+    aliceDb.collection("families").doc(FAMILY_ID).collection("accounts").doc("acc_bkash").set({
+      familyId: FAMILY_ID,
+      name: "My bKash",
+      accountType: "bkash",
+      accountNumber: "01711223344",
+      openingBalanceMinor: 50000,
+      currency: "BDT",
+      visibility: "personal",
+      active: true,
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      schemaVersion: 1,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("families").doc(FAMILY_ID).collection("transactions").doc("tx_bkash").set({
+      familyId: FAMILY_ID,
+      type: "expense",
+      amountMinor: 25000,
+      currency: "BDT",
+      categoryId: "food",
+      accountId: "acc_bkash",
+      paymentMethod: "bkash",
+      referenceNumber: "01899887766",
+      occurredAtMillis: Date.now() - 1000,
+      note: "Send money",
+      visibility: "personal",
+      deleted: false,
+      createdBy: ALICE_UID,
+      updatedBy: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      schemaVersion: 1,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});
+
+test("First-time sign-up personal workspace provisioning succeeds with full starter batch", async () => {
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const personalId = `personal_${CHARLIE_UID}`;
+  const past = tsPast();
+
+  // Brand-new user observes empty profile, empty families query, and may check own non-existent personal doc
+  await assertSucceeds(charlieDb.collection("users").doc(CHARLIE_UID).get());
+  await assertSucceeds(charlieDb.collection("families").where("memberUids", "array-contains", CHARLIE_UID).get());
+  await assertSucceeds(charlieDb.collection("families").doc(personalId).get());
+  // Outsider still cannot probe Charlie's non-existent personal doc
+  await assertFails(aliceDb.collection("families").doc(personalId).get());
+
+  // Step 1: ensureUserProfile creates users/{uid}
+  await assertSucceeds(
+    charlieDb.collection("users").doc(CHARLIE_UID).set({
+      userId: CHARLIE_UID,
+      displayName: "Charlie",
+      email: "charlie@example.com",
+      language: "bn",
+      themeMode: "system",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Step 2: ensurePersonalWorkspace atomic batch (family + member + 4 starter accounts + 18 starter categories + user activeFamilyId update)
+  const batch = charlieDb.batch();
+  const famRef = charlieDb.collection("families").doc(personalId);
+  batch.set(famRef, {
+    name: "ব্যক্তিগত হিসাব",
+    ownerId: CHARLIE_UID,
+    inviteCode: "",
+    memberUids: [CHARLIE_UID],
+    adminUids: [CHARLIE_UID],
+    schemaVersion: 1,
+    createdAt: past,
+    updatedAt: past,
+  });
+  batch.set(famRef.collection("members").doc(CHARLIE_UID), {
+    userId: CHARLIE_UID,
+    familyId: personalId,
+    displayName: "Charlie",
+    role: "admin",
+    memberUids: [CHARLIE_UID],
+    active: true,
+    createdAt: past,
+    updatedAt: past,
+  });
+  const accountSeeds = [
+    ["cash", "নগদ (Cash)", "cash"],
+    ["bank", "ব্যাংক", "bank"],
+    ["bkash", "বিকাশ", "bkash"],
+    ["nagad", "নগদ ডিজিটাল", "nagad"],
+  ];
+  for (const [suffix, name, accountType] of accountSeeds) {
+    batch.set(famRef.collection("accounts").doc(`acc_${suffix}`), {
+      familyId: personalId,
+      name,
+      accountType,
+      openingBalanceMinor: 0,
+      currency: "BDT",
+      visibility: "personal",
+      active: true,
+      createdBy: CHARLIE_UID,
+      memberUids: [CHARLIE_UID],
+      schemaVersion: 1,
+      createdAt: past,
+      updatedAt: past,
+    });
+  }
+  const categoryKeys = [
+    ["food", "expense"],
+    ["groceries", "expense"],
+    ["transport", "expense"],
+    ["rent", "expense"],
+    ["utilities", "expense"],
+    ["mobile_internet", "expense"],
+    ["medical", "expense"],
+    ["education", "expense"],
+    ["clothing", "expense"],
+    ["personal", "expense"],
+    ["entertainment", "expense"],
+    ["gift", "expense"],
+    ["other", "expense"],
+    ["salary", "income"],
+    ["business", "income"],
+    ["extra_income", "income"],
+    ["gift_income", "income"],
+    ["other_income", "income"],
+  ];
+  for (const [key, categoryType] of categoryKeys) {
+    batch.set(famRef.collection("categories").doc(`cat_${key}`), {
+      familyId: personalId,
+      key,
+      name: key,
+      categoryType,
+      iconKey: "category",
+      colorHex: "#EA580C",
+      visibility: "personal",
+      active: true,
+      builtIn: true,
+      createdBy: CHARLIE_UID,
+      memberUids: [CHARLIE_UID],
+      schemaVersion: 1,
+      createdAt: past,
+      updatedAt: past,
+    });
+  }
+  batch.update(charlieDb.collection("users").doc(CHARLIE_UID), {
+    activeFamilyId: personalId,
+    updatedAt: tsPast(),
+  });
+  await assertSucceeds(batch.commit());
+});
+
+

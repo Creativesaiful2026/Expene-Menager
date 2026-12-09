@@ -37,6 +37,12 @@ jobs:
           fi
           ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/licenses"
 
+      - name: Restore cached CI debug keystore (if secret not set)
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: ci-debug-keystore-${{ github.repository_id }}-v1
+
       - name: Ensure Secrets fallback & Prepare config and debug keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -58,12 +64,14 @@ jobs:
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then
-            echo "debug.keystore.base64 not found in repo; generating CI debug.keystore..."
+            echo "debug.keystore.base64 not found in repo or cache; generating persistent CI debug.keystore..."
             keytool -genkeypair -noprompt -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA1:" | sed 's/.*SHA1: //')
+          echo "APK Signing SHA-1: $SHA1" >> "$GITHUB_STEP_SUMMARY"
           keytool -list -keystore debug.keystore -storepass android
 
       - name: Set up Gradle

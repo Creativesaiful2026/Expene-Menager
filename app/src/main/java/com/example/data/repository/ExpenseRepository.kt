@@ -19,6 +19,10 @@ import com.example.data.model.FamilyInvite
 import com.example.data.model.FamilyMember
 import com.example.data.model.JoinRequest
 import com.example.data.model.SavingsGoal
+import com.example.data.model.SplitEntryType
+import com.example.data.model.SplitExpense
+import com.example.data.model.SplitGroup
+import com.example.data.model.SplitMode
 import com.example.data.model.TransactionRecord
 import com.example.data.model.TransactionType
 import com.example.data.model.UserProfile
@@ -42,6 +46,8 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -59,6 +65,7 @@ class ExpenseRepository(
     companion object {
         @Volatile
         private var configuredDb: FirebaseFirestore? = null
+        private val profileMutex = Mutex()
 
         fun getConfiguredFirestore(context: Context): FirebaseFirestore {
             configuredDb?.let { return it }
@@ -99,34 +106,35 @@ class ExpenseRepository(
 
     // --- USER PROFILE ---
 
-    suspend fun ensureUserProfile(user: FirebaseUser, language: String, themeMode: String): Result<Unit> {
-        val path = "users/${user.uid}"
-        return try {
-            val uid = requireUserId()
-            check(uid == user.uid)
-            val docRef = db.collection("users").document(uid)
-            val existing = docRef.get().await()
-            if (!existing.exists()) {
-                val payload = mapOf(
-                    "userId" to uid,
-                    "displayName" to (user.displayName?.take(80)?.ifBlank { "User" } ?: "User"),
-                    "email" to (user.email ?: "").take(160),
-                    "photoUrl" to user.photoUrl?.toString()?.take(500),
-                    "language" to language,
-                    "themeMode" to themeMode,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
-                docRef.set(payload).await()
+    suspend fun ensureUserProfile(user: FirebaseUser, language: String, themeMode: String): Result<Unit> =
+        profileMutex.withLock {
+            val path = "users/${user.uid}"
+            return@withLock try {
+                val uid = requireUserId()
+                check(uid == user.uid)
+                val docRef = db.collection("users").document(uid)
+                val existing = docRef.get().await()
+                if (!existing.exists()) {
+                    val payload = mapOf(
+                        "userId" to uid,
+                        "displayName" to (user.displayName?.take(80)?.ifBlank { "User" } ?: "User"),
+                        "email" to (user.email ?: "").take(160),
+                        "photoUrl" to user.photoUrl?.toString()?.take(500),
+                        "language" to language,
+                        "themeMode" to themeMode,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ).filterValues { it != null }
+                    docRef.set(payload).await()
+                }
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, path)
+                Result.failure(e)
             }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
         }
-    }
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
         val uid = requireUserId()
@@ -219,6 +227,129 @@ class ExpenseRepository(
         )
     }
 
+    suspend fun ensurePersonalWorkspace(
+        displayName: String,
+        personalName: String = "ব্যক্তিগত হিসাব",
+        switchActive: Boolean = false,
+        onlyIfNoFamilies: Boolean = false
+    ): Result<String> {
+        val path = "families/personal"
+        return try {
+            val uid = requireUserId()
+            val personalId = sanitizeId("personal_$uid")
+            val famRef = db.collection("families").document(personalId)
+            val memberFamilies = db.collection("families")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            val existingPersonal = memberFamilies.documents.firstOrNull { it.id == personalId }
+            if (existingPersonal != null) {
+                if (switchActive) {
+                    db.collection("users").document(uid).update(
+                        mapOf(
+                            "activeFamilyId" to personalId,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                return Result.success(personalId)
+            }
+
+            if (onlyIfNoFamilies && !memberFamilies.isEmpty) {
+                return Result.success(memberFamilies.documents.first().id)
+            }
+
+            // Ensure user profile doc exists before batch.update on users/{uid}
+            val currentUser = auth.currentUser
+                ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            ensureUserProfile(currentUser, AppLanguage.BN.wire, "system").getOrThrow()
+
+            val cleanName = personalName.trim().take(80).ifBlank { "Personal" }
+            val cleanDisplay = displayName.trim().take(80).ifBlank { "Member" }
+            val batch = db.batch()
+            batch.set(
+                famRef,
+                mapOf(
+                    "name" to cleanName,
+                    "ownerId" to uid,
+                    "inviteCode" to "",
+                    "memberUids" to listOf(uid),
+                    "adminUids" to listOf(uid),
+                    "schemaVersion" to 1L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                famRef.collection("members").document(uid),
+                mapOf(
+                    "userId" to uid,
+                    "familyId" to personalId,
+                    "displayName" to cleanDisplay,
+                    "role" to "admin",
+                    "memberUids" to listOf(uid),
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            for (acc in CategoryDefaults.starterAccounts) {
+                batch.set(
+                    famRef.collection("accounts").document("acc_${acc.idSuffix}"),
+                    mapOf(
+                        "familyId" to personalId,
+                        "name" to acc.nameBn,
+                        "accountType" to acc.type.wire,
+                        "openingBalanceMinor" to 0L,
+                        "currency" to "BDT",
+                        "visibility" to VisibilityScope.PERSONAL.wire,
+                        "active" to true,
+                        "createdBy" to uid,
+                        "memberUids" to listOf(uid),
+                        "schemaVersion" to 1L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            for (cat in CategoryDefaults.starterCategories) {
+                batch.set(
+                    famRef.collection("categories").document("cat_${cat.key}"),
+                    mapOf(
+                        "familyId" to personalId,
+                        "key" to cat.key,
+                        "name" to cat.nameBn,
+                        "categoryType" to cat.type,
+                        "iconKey" to cat.iconKey,
+                        "colorHex" to cat.colorHex,
+                        "visibility" to VisibilityScope.PERSONAL.wire,
+                        "active" to true,
+                        "builtIn" to true,
+                        "createdBy" to uid,
+                        "memberUids" to listOf(uid),
+                        "schemaVersion" to 1L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.update(
+                db.collection("users").document(uid),
+                mapOf(
+                    "activeFamilyId" to personalId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(personalId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun createFamilyWorkspace(familyName: String, displayName: String): Result<String> {
         val familyId = newId("fam")
         val path = "families/$familyId"
@@ -229,6 +360,10 @@ class ExpenseRepository(
             val cleanDisplay = displayName.trim().take(80).ifBlank { "Member" }
             val inviteCode = randomInviteCode()
             val expiresAt = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000
+
+            val currentUser = auth.currentUser
+                ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            ensureUserProfile(currentUser, AppLanguage.BN.wire, "system").getOrThrow()
 
             val batch = db.batch()
             val famRef = db.collection("families").document(familyId)
@@ -336,7 +471,7 @@ class ExpenseRepository(
         }
     }
 
-    suspend fun submitJoinRequestByCode(inviteCode: String, displayName: String): Result<String> {
+    suspend fun submitJoinRequestByCode(inviteCode: String, displayName: String): Result<Pair<String, String>> {
         val code = inviteCode.trim().uppercase()
         val path = "familyInvites/$code"
         return try {
@@ -352,6 +487,10 @@ class ExpenseRepository(
             }
             val reqRef = db.collection("families").document(invite.familyId)
                 .collection("joinRequests").document(uid)
+            val existingReq = runCatching { reqRef.get().await() }.getOrNull()
+            if (existingReq != null && existingReq.exists()) {
+                reqRef.delete().await()
+            }
             reqRef.set(
                 mapOf(
                     "userId" to uid,
@@ -364,7 +503,7 @@ class ExpenseRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            Result.success(invite.familyName)
+            Result.success(invite.familyId to invite.familyName)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -477,6 +616,44 @@ class ExpenseRepository(
         }
     }
 
+    suspend fun updateMemberRole(family: Family, targetUid: String, makeAdmin: Boolean): Result<Unit> {
+        val path = "families/${family.id}/members/$targetUid"
+        return try {
+            val uid = requireUserId()
+            require(family.ownerId == uid || uid in family.adminUids) { "Only admin can change roles" }
+            require(targetUid != family.ownerId) { "Cannot change owner role" }
+            val updatedAdmins = if (makeAdmin) {
+                (family.adminUids + targetUid).distinct().take(10)
+            } else {
+                family.adminUids.filter { it != targetUid }.ifEmpty { listOf(family.ownerId) }
+            }
+            val newRole = if (makeAdmin) "admin" else "member"
+            val batch = db.batch()
+            val famRef = db.collection("families").document(family.id)
+            batch.update(
+                famRef,
+                mapOf(
+                    "adminUids" to updatedAdmins,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                famRef.collection("members").document(targetUid),
+                mapOf(
+                    "role" to newRole,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun regenerateInviteCode(family: Family): Result<String> {
         val newCode = randomInviteCode()
         val path = "families/${family.id}"
@@ -525,15 +702,21 @@ class ExpenseRepository(
     }
 
     private suspend fun syncMemberUidsAcrossSharedDocs(familyId: String, updatedMembers: List<String>) {
+        val uid = requireUserId()
         val famRef = db.collection("families").document(familyId)
-        val collections = listOf("members", "accounts", "categories", "transactions", "budgets", "savingsGoals", "debts")
+        val collections = listOf("members", "accounts", "categories", "transactions", "budgets", "savingsGoals", "debts", "splitGroups", "splitExpenses")
         val batch = db.batch()
         var ops = 0
         for (col in collections) {
             val docs = if (col == "members") {
-                famRef.collection(col).get().await().documents
+                famRef.collection(col)
+                    .whereArrayContains("memberUids", uid)
+                    .get().await().documents
             } else {
-                famRef.collection(col).whereEqualTo("visibility", "shared").get().await().documents
+                famRef.collection(col)
+                    .whereEqualTo("visibility", "shared")
+                    .whereArrayContains("memberUids", uid)
+                    .get().await().documents
             }
             for (d in docs) {
                 batch.update(
@@ -603,6 +786,8 @@ class ExpenseRepository(
         is Budget -> obj.id
         is SavingsGoal -> obj.id
         is DebtRecord -> obj.id
+        is SplitGroup -> obj.id
+        is SplitExpense -> obj.id
         else -> obj.hashCode().toString()
     }
 
@@ -624,6 +809,12 @@ class ExpenseRepository(
     fun observeDebts(familyId: String): Flow<SyncSnapshot<DebtRecord>> =
         observePersonalAndShared(familyId, "debts", DebtRecord::class.java)
 
+    fun observeSplitGroups(familyId: String): Flow<SyncSnapshot<SplitGroup>> =
+        observePersonalAndShared(familyId, "splitGroups", SplitGroup::class.java)
+
+    fun observeSplitExpenses(familyId: String): Flow<SyncSnapshot<SplitExpense>> =
+        observePersonalAndShared(familyId, "splitExpenses", SplitExpense::class.java)
+
     // --- TRANSACTIONS CRUD ---
 
     suspend fun saveTransaction(
@@ -637,7 +828,8 @@ class ExpenseRepository(
         paymentMethod: String,
         occurredAtMillis: Long,
         note: String,
-        visibility: VisibilityScope
+        visibility: VisibilityScope,
+        referenceNumber: String = ""
     ): Result<Unit> {
         val docId = existingId?.takeIf { it.isNotBlank() } ?: newId("tx")
         val path = "families/${family.id}/transactions/$docId"
@@ -654,6 +846,7 @@ class ExpenseRepository(
                 .collection("transactions").document(docId)
             val cleanNote = note.trim().take(300)
             val cleanPayMethod = paymentMethod.trim().take(40)
+            val cleanRefNumber = referenceNumber.trim().take(60)
             val transferId = if (type == TransactionType.TRANSFER) newId("trf") else null
 
             if (existingId.isNullOrBlank()) {
@@ -667,6 +860,7 @@ class ExpenseRepository(
                     "toAccountId" to if (type == TransactionType.TRANSFER) toAccountId else null,
                     "transferId" to transferId,
                     "paymentMethod" to cleanPayMethod,
+                    "referenceNumber" to cleanRefNumber,
                     "occurredAtMillis" to occurredAtMillis,
                     "note" to cleanNote,
                     "visibility" to visibility.wire,
@@ -686,6 +880,7 @@ class ExpenseRepository(
                     "categoryId" to categoryId.ifBlank { if (type == TransactionType.TRANSFER) "transfer" else "other" },
                     "accountId" to accountId,
                     "paymentMethod" to cleanPayMethod,
+                    "referenceNumber" to cleanRefNumber,
                     "occurredAtMillis" to occurredAtMillis,
                     "note" to cleanNote,
                     "visibility" to visibility.wire,
@@ -755,13 +950,15 @@ class ExpenseRepository(
         accountType: AccountType,
         openingBalanceMinor: Long,
         visibility: VisibilityScope,
-        active: Boolean = true
+        active: Boolean = true,
+        accountNumber: String = ""
     ): Result<Unit> {
         val docId = existingId?.takeIf { it.isNotBlank() } ?: newId("acc")
         val path = "families/${family.id}/accounts/$docId"
         return try {
             val uid = requireUserId()
             val cleanName = name.trim().take(60)
+            val cleanAccNum = accountNumber.trim().take(40)
             require(cleanName.isNotEmpty()) { "Account name required" }
             require(openingBalanceMinor in 0L..100_000_000_000L) { "Opening balance cannot be negative" }
             val docRef = db.collection("families").document(family.id).collection("accounts").document(docId)
@@ -771,6 +968,7 @@ class ExpenseRepository(
                         "familyId" to family.id,
                         "name" to cleanName,
                         "accountType" to accountType.wire,
+                        "accountNumber" to cleanAccNum,
                         "openingBalanceMinor" to openingBalanceMinor,
                         "currency" to "BDT",
                         "visibility" to visibility.wire,
@@ -787,6 +985,7 @@ class ExpenseRepository(
                     mapOf(
                         "name" to cleanName,
                         "accountType" to accountType.wire,
+                        "accountNumber" to cleanAccNum,
                         "openingBalanceMinor" to openingBalanceMinor,
                         "visibility" to visibility.wire,
                         "active" to active,
@@ -1096,6 +1295,311 @@ class ExpenseRepository(
         }
     }
 
+    // --- GROUP DINING & BILL SPLITTING ---
+
+    suspend fun saveSplitGroup(
+        family: Family,
+        existingId: String?,
+        name: String,
+        participantNames: List<String>,
+        visibility: VisibilityScope
+    ): Result<String> {
+        val docId = existingId ?: newId("sgrp")
+        val path = "families/${family.id}/splitGroups/$docId"
+        return try {
+            val uid = requireUserId()
+            val cleanedNames = participantNames.map { it.trim().take(80) }.filter { it.isNotEmpty() }.distinct().take(20)
+            require(name.trim().isNotEmpty() && cleanedNames.isNotEmpty())
+            val col = db.collection("families").document(family.id).collection("splitGroups")
+            if (existingId == null) {
+                col.document(docId).set(
+                    mapOf(
+                        "familyId" to family.id,
+                        "name" to name.trim().take(80),
+                        "participantNames" to cleanedNames,
+                        "visibility" to visibility.wire,
+                        "active" to true,
+                        "createdBy" to uid,
+                        "memberUids" to family.memberUids,
+                        "schemaVersion" to 1L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                col.document(docId).update(
+                    mapOf(
+                        "name" to name.trim().take(80),
+                        "participantNames" to cleanedNames,
+                        "visibility" to visibility.wire,
+                        "memberUids" to family.memberUids,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existingId == null) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun archiveSplitGroup(familyId: String, groupId: String): Result<Unit> {
+        val path = "families/$familyId/splitGroups/$groupId"
+        return try {
+            requireUserId()
+            db.collection("families").document(familyId).collection("splitGroups").document(groupId)
+                .update(mapOf("active" to false, "updatedAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveSplitExpense(
+        family: Family,
+        existingId: String?,
+        groupId: String,
+        entryType: SplitEntryType,
+        title: String,
+        amountMinor: Long,
+        paidByName: String,
+        participantNames: List<String>,
+        participantSharesMinor: List<Long>,
+        splitMode: SplitMode,
+        occurredAtMillis: Long,
+        note: String,
+        visibility: VisibilityScope,
+        payerNames: List<String> = emptyList(),
+        payerAmountsMinor: List<Long> = emptyList()
+    ): Result<Unit> {
+        val docId = existingId ?: newId("spex")
+        val path = "families/${family.id}/splitExpenses/$docId"
+        return try {
+            val uid = requireUserId()
+            val cleanedParticipants = participantNames.map { it.trim().take(80) }
+            val cleanedPayers = payerNames.map { it.trim().take(80) }.filter { it.isNotEmpty() }
+            val hasMultiPayer = cleanedPayers.isNotEmpty()
+            if (hasMultiPayer) {
+                require(
+                    cleanedPayers.size in 1..20 &&
+                        payerAmountsMinor.size == cleanedPayers.size &&
+                        payerAmountsMinor.all { it >= 0L } &&
+                        payerAmountsMinor.sum() == amountMinor
+                ) { "Invalid multi-payer allocation" }
+            }
+            val effectivePaidByName = if (cleanedPayers.isNotEmpty()) {
+                cleanedPayers.joinToString(", ").take(80)
+            } else {
+                paidByName.trim().take(80)
+            }
+            require(
+                groupId.isNotBlank() &&
+                    title.trim().isNotEmpty() &&
+                    amountMinor > 0L &&
+                    effectivePaidByName.isNotEmpty() &&
+                    cleanedParticipants.size in 1..20 &&
+                    cleanedParticipants.all { it.isNotEmpty() } &&
+                    participantSharesMinor.size == cleanedParticipants.size &&
+                    participantSharesMinor.all { it >= 0L } &&
+                    participantSharesMinor.sum() == amountMinor
+            ) { "Invalid split expense allocation" }
+
+            val col = db.collection("families").document(family.id).collection("splitExpenses")
+            if (existingId == null) {
+                val payload = mutableMapOf<String, Any>(
+                    "familyId" to family.id,
+                    "groupId" to groupId,
+                    "entryType" to entryType.wire,
+                    "title" to title.trim().take(120),
+                    "amountMinor" to amountMinor,
+                    "paidByName" to effectivePaidByName,
+                    "participantNames" to cleanedParticipants,
+                    "participantSharesMinor" to participantSharesMinor,
+                    "splitMode" to splitMode.wire,
+                    "occurredAtMillis" to occurredAtMillis,
+                    "note" to note.trim().take(300),
+                    "visibility" to visibility.wire,
+                    "deleted" to false,
+                    "createdBy" to uid,
+                    "memberUids" to family.memberUids,
+                    "schemaVersion" to 1L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (hasMultiPayer) {
+                    payload["payerNames"] = cleanedPayers
+                    payload["payerAmountsMinor"] = payerAmountsMinor
+                }
+                col.document(docId).set(payload).await()
+            } else {
+                val updates = mutableMapOf<String, Any>(
+                    "entryType" to entryType.wire,
+                    "title" to title.trim().take(120),
+                    "amountMinor" to amountMinor,
+                    "paidByName" to effectivePaidByName,
+                    "participantNames" to cleanedParticipants,
+                    "participantSharesMinor" to participantSharesMinor,
+                    "splitMode" to splitMode.wire,
+                    "occurredAtMillis" to occurredAtMillis,
+                    "note" to note.trim().take(300),
+                    "visibility" to visibility.wire,
+                    "memberUids" to family.memberUids,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (hasMultiPayer) {
+                    updates["payerNames"] = cleanedPayers
+                    updates["payerAmountsMinor"] = payerAmountsMinor
+                }
+                col.document(docId).update(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existingId == null) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun softDeleteSplitExpense(familyId: String, expenseId: String): Result<Unit> {
+        val path = "families/$familyId/splitExpenses/$expenseId"
+        return try {
+            requireUserId()
+            db.collection("families").document(familyId).collection("splitExpenses").document(expenseId)
+                .update(mapOf("deleted" to true, "updatedAt" to FieldValue.serverTimestamp())).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createSharedWorkspaceWithSplitGroup(
+        workspaceName: String,
+        displayName: String,
+        groupName: String,
+        participantNames: List<String>,
+        existingEntries: List<SplitExpense> = emptyList()
+    ): Result<String> {
+        val cleanWorkspaceName = workspaceName.trim().take(80).ifBlank { groupName.trim().take(80) }
+        val cleanGroupName = groupName.trim().take(80).ifBlank { cleanWorkspaceName }
+        val cleanedNames = participantNames.map { it.trim().take(80) }.filter { it.isNotEmpty() }.distinct().take(20)
+        return try {
+            val uid = requireUserId()
+            val familyId = createFamilyWorkspace(cleanWorkspaceName, displayName).getOrThrow()
+            val famRef = db.collection("families").document(familyId)
+            val newGroupId = newId("sgrp")
+
+            // Commit group + copied bills after family doc exists so isFamilyMember(familyId) passes cleanly
+            val effectiveParticipants = cleanedNames.ifEmpty { listOf(displayName.trim().take(80).ifBlank { "Member" }) }
+            val batch = db.batch()
+            batch.set(
+                famRef.collection("splitGroups").document(newGroupId),
+                mapOf(
+                    "familyId" to familyId,
+                    "name" to cleanGroupName,
+                    "participantNames" to effectiveParticipants,
+                    "visibility" to VisibilityScope.SHARED.wire,
+                    "active" to true,
+                    "createdBy" to uid,
+                    "memberUids" to listOf(uid),
+                    "schemaVersion" to 1L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            for (entry in existingEntries.filter { !it.deleted }.take(350)) {
+                val entryId = newId("spex")
+                val entryParticipants = entry.participantNames.map { it.trim().take(80) }.filter { it.isNotEmpty() }
+                if (entryParticipants.isEmpty() || entry.participantSharesMinor.size != entryParticipants.size || entry.amountMinor <= 0L) {
+                    continue
+                }
+                val payload = mutableMapOf<String, Any>(
+                    "familyId" to familyId,
+                    "groupId" to newGroupId,
+                    "entryType" to entry.entryType.ifBlank { SplitEntryType.EXPENSE.wire },
+                    "title" to entry.title.trim().take(120).ifBlank { "Expense" },
+                    "amountMinor" to entry.amountMinor,
+                    "paidByName" to entry.paidByName.trim().take(80).ifBlank { effectiveParticipants.first() },
+                    "participantNames" to entryParticipants,
+                    "participantSharesMinor" to entry.participantSharesMinor,
+                    "splitMode" to entry.splitMode.ifBlank { SplitMode.EQUAL.wire },
+                    "occurredAtMillis" to if (entry.occurredAtMillis > 0L) entry.occurredAtMillis else System.currentTimeMillis(),
+                    "note" to entry.note.trim().take(300),
+                    "visibility" to VisibilityScope.SHARED.wire,
+                    "deleted" to false,
+                    "createdBy" to uid,
+                    "memberUids" to listOf(uid),
+                    "schemaVersion" to 1L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                val cleanedPayers = entry.payerNames.map { it.trim().take(80) }.filter { it.isNotEmpty() }
+                if (cleanedPayers.isNotEmpty() && entry.payerAmountsMinor.size == cleanedPayers.size) {
+                    payload["payerNames"] = cleanedPayers
+                    payload["payerAmountsMinor"] = entry.payerAmountsMinor
+                }
+                batch.set(famRef.collection("splitExpenses").document(entryId), payload)
+            }
+            batch.commit().await()
+            Result.success(familyId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "families/shared_split")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun shareSplitGroupWithMembers(
+        family: Family,
+        group: SplitGroup,
+        entries: List<SplitExpense>
+    ): Result<Unit> {
+        val path = "families/${family.id}/splitGroups/${group.id}"
+        return try {
+            val uid = requireUserId()
+            val isAdmin = uid in family.adminUids || family.ownerId == uid
+            val famRef = db.collection("families").document(family.id)
+            val batch = db.batch()
+            batch.update(
+                famRef.collection("splitGroups").document(group.id),
+                mapOf(
+                    "visibility" to VisibilityScope.SHARED.wire,
+                    "memberUids" to family.memberUids,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            for (entry in entries.filter { !it.deleted }.take(350)) {
+                if (entry.createdBy == uid || isAdmin) {
+                    batch.update(
+                        famRef.collection("splitExpenses").document(entry.id),
+                        mapOf(
+                            "visibility" to VisibilityScope.SHARED.wire,
+                            "memberUids" to family.memberUids,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- BACKUP & RESTORE (JSON / CSV) ---
 
     fun exportBackupJson(
@@ -1117,6 +1621,7 @@ class ExpenseRepository(
                     put("id", a.id)
                     put("name", a.name)
                     put("accountType", a.accountType)
+                    if (a.accountNumber.isNotBlank()) put("accountNumber", a.accountNumber)
                     put("openingBalanceMinor", a.openingBalanceMinor)
                     put("currency", a.currency)
                     put("visibility", a.visibility)
@@ -1151,6 +1656,7 @@ class ExpenseRepository(
                     if (t.toAccountId != null) put("toAccountId", t.toAccountId)
                     if (t.transferId != null) put("transferId", t.transferId)
                     put("paymentMethod", t.paymentMethod)
+                    if (t.referenceNumber.isNotBlank()) put("referenceNumber", t.referenceNumber)
                     put("occurredAtMillis", t.occurredAtMillis)
                     put("note", t.note)
                     put("visibility", t.visibility)
@@ -1205,22 +1711,36 @@ class ExpenseRepository(
     fun exportTransactionsCsv(
         transactions: List<TransactionRecord>,
         accounts: List<Account>,
-        categories: List<Category>
+        categories: List<Category>,
+        includeNumbers: Boolean = false
     ): String {
         val accMap = accounts.associateBy { it.id }
         val catMap = categories.associateBy { it.key }
         val sb = StringBuilder()
-        sb.appendLine("id,date,type,amount_bdt,currency,category,account,to_account,visibility,note,deleted")
+        if (includeNumbers) {
+            sb.appendLine("id,date,type,amount_bdt,currency,category,account,account_number,to_account,reference_number,visibility,note,deleted")
+        } else {
+            sb.appendLine("id,date,type,amount_bdt,currency,category,account,to_account,visibility,note,deleted")
+        }
         for (tx in transactions.sortedByDescending { it.occurredAtMillis }) {
             val catName = (catMap[tx.categoryId]?.name ?: tx.categoryId).replace("\"", "\"\"")
-            val accName = (accMap[tx.accountId]?.name ?: tx.accountId).replace("\"", "\"\"")
+            val acc = accMap[tx.accountId]
+            val accName = (acc?.name ?: tx.accountId).replace("\"", "\"\"")
+            val accNum = (acc?.accountNumber ?: "").replace("\"", "\"\"")
+            val refNum = tx.referenceNumber.replace("\"", "\"\"")
             val toAccName = (tx.toAccountId?.let { accMap[it]?.name ?: it } ?: "").replace("\"", "\"\"")
             val noteEscaped = tx.note.replace("\"", "\"\"").replace("\n", " ")
             val dateStr = MoneyFormatter.formatDateTime(tx.occurredAtMillis, AppLanguage.EN).replace("\"", "\"\"")
             val amountStr = MoneyFormatter.minorToEditableString(tx.amountMinor)
-            sb.appendLine(
-                "\"${tx.id}\",\"$dateStr\",\"${tx.type}\",$amountStr,\"${tx.currency}\",\"$catName\",\"$accName\",\"$toAccName\",\"${tx.visibility}\",\"$noteEscaped\",${tx.deleted}"
-            )
+            if (includeNumbers) {
+                sb.appendLine(
+                    "\"${tx.id}\",\"$dateStr\",\"${tx.type}\",$amountStr,\"${tx.currency}\",\"$catName\",\"$accName\",\"$accNum\",\"$toAccName\",\"$refNum\",\"${tx.visibility}\",\"$noteEscaped\",${tx.deleted}"
+                )
+            } else {
+                sb.appendLine(
+                    "\"${tx.id}\",\"$dateStr\",\"${tx.type}\",$amountStr,\"${tx.currency}\",\"$catName\",\"$accName\",\"$toAccName\",\"${tx.visibility}\",\"$noteEscaped\",${tx.deleted}"
+                )
+            }
         }
         return sb.toString()
     }
@@ -1263,6 +1783,7 @@ class ExpenseRepository(
                     "familyId" to family.id,
                     "name" to o.optString("name", "Account").take(60),
                     "accountType" to o.optString("accountType", "cash"),
+                    "accountNumber" to o.optString("accountNumber", "").take(40),
                     "openingBalanceMinor" to o.optLong("openingBalanceMinor", 0L).coerceAtLeast(0L),
                     "currency" to o.optString("currency", "BDT"),
                     "visibility" to o.optString("visibility", "personal"),
@@ -1297,6 +1818,7 @@ class ExpenseRepository(
                     "toAccountId" to toAcc,
                     "transferId" to o.optString("transferId").takeIf { it.isNotBlank() && type == "transfer" },
                     "paymentMethod" to o.optString("paymentMethod", "").take(40),
+                    "referenceNumber" to o.optString("referenceNumber", "").take(60),
                     "occurredAtMillis" to o.optLong("occurredAtMillis", System.currentTimeMillis()),
                     "note" to o.optString("note", "").take(300),
                     "visibility" to o.optString("visibility", "personal"),

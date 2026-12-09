@@ -80,7 +80,8 @@ fun AddTransactionSheet(
         paymentMethod: String,
         occurredAtMillis: Long,
         note: String,
-        visibility: VisibilityScope
+        visibility: VisibilityScope,
+        referenceNumber: String
     ) -> Unit
 ) {
     val s = LocalStrings.current
@@ -115,6 +116,7 @@ fun AddTransactionSheet(
         mutableLongStateOf(editingTx?.occurredAtMillis ?: System.currentTimeMillis())
     }
     var paymentMethod by remember { mutableStateOf(editingTx?.paymentMethod ?: "") }
+    var referenceNumber by remember { mutableStateOf(editingTx?.referenceNumber ?: "") }
     var note by remember { mutableStateOf(editingTx?.note ?: "") }
     var showDatePicker by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -283,27 +285,35 @@ fun AddTransactionSheet(
                 }
             }
 
-            // Visibility Toggle
-            Text(
-                text = s.visibilityLabel,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilterChip(
-                    selected = visibility == VisibilityScope.PERSONAL,
-                    onClick = { visibility = VisibilityScope.PERSONAL },
-                    leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(s.filterPersonal) },
-                    modifier = Modifier.testTag("tx_vis_personal")
+            // Visibility Toggle (only shown when inside a shared family workspace)
+            if (data.isPersonalWorkspace) {
+                Text(
+                    text = s.personalOnlyVisibilityHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                FilterChip(
-                    selected = visibility == VisibilityScope.SHARED,
-                    onClick = { visibility = VisibilityScope.SHARED },
-                    leadingIcon = { Icon(Icons.Filled.Group, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(s.filterShared) },
-                    modifier = Modifier.testTag("tx_vis_shared")
+            } else {
+                Text(
+                    text = s.visibilityLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilterChip(
+                        selected = visibility == VisibilityScope.PERSONAL,
+                        onClick = { visibility = VisibilityScope.PERSONAL },
+                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(s.filterPersonal) },
+                        modifier = Modifier.testTag("tx_vis_personal")
+                    )
+                    FilterChip(
+                        selected = visibility == VisibilityScope.SHARED,
+                        onClick = { visibility = VisibilityScope.SHARED },
+                        leadingIcon = { Icon(Icons.Filled.Group, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(s.filterShared) },
+                        modifier = Modifier.testTag("tx_vis_shared")
+                    )
+                }
             }
 
             // Date & Note
@@ -317,6 +327,18 @@ fun AddTransactionSheet(
                 Spacer(Modifier.size(8.dp))
                 Text("${s.dateLabel}: ${MoneyFormatter.formatDate(occurredAtMillis, language)}")
             }
+
+            OutlinedTextField(
+                value = referenceNumber,
+                onValueChange = { referenceNumber = it },
+                label = { Text(s.digitalRefNumberLabel) },
+                supportingText = { Text(s.digitalNumberHint, style = MaterialTheme.typography.labelSmall) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tx_ref_number_input")
+            )
 
             OutlinedTextField(
                 value = note,
@@ -375,7 +397,8 @@ fun AddTransactionSheet(
                             paymentMethod,
                             occurredAtMillis,
                             note,
-                            visibility
+                            visibility,
+                            referenceNumber.trim()
                         )
                     },
                     modifier = Modifier

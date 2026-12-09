@@ -1,25 +1,43 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,6 +45,7 @@ import com.example.core.AppLanguage
 import com.example.core.CategoryDefaults
 import com.example.core.LocalStrings
 import com.example.core.MoneyFormatter
+import com.example.data.model.AccountType
 import com.example.data.model.DashboardScopeFilter
 import com.example.data.model.DatePeriodFilter
 import com.example.data.model.TransactionType
@@ -47,6 +66,22 @@ fun ReportsScreen(
     periodFilter: DatePeriodFilter
 ) {
     val s = LocalStrings.current
+    val context = LocalContext.current
+    var showDigitalNumbers by remember { mutableStateOf(false) }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val csv = viewModel.buildCsvExport(data, includeNumbers = showDigitalNumbers)
+                context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
+                Toast.makeText(context, "CSV Saved", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, e.localizedMessage, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val filteredTx = remember(data.activeTransactions, scopeFilter, periodFilter) {
         viewModel.filterTransactions(data.activeTransactions, scopeFilter, periodFilter)
@@ -77,6 +112,17 @@ fun ReportsScreen(
             .sumOf { it.amountMinor }
     }
 
+    val accountMap = remember(data.accounts) { data.accounts.associateBy { it.account.id }.mapValues { it.value.account } }
+    val categoryMap = remember(data.categories) { data.categories.associateBy { it.key } }
+    val accountsWithNumbers = remember(data.accounts) {
+        data.accounts.filter { it.account.active && it.account.accountNumber.isNotBlank() }
+    }
+    val txWithNumbers = remember(filteredTx, accountMap) {
+        filteredTx.filter { tx ->
+            tx.referenceNumber.isNotBlank() || (accountMap[tx.accountId]?.accountNumber?.isNotBlank() == true)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -86,7 +132,11 @@ fun ReportsScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ScopeFilterRow(selected = scopeFilter, onSelect = viewModel::setScopeFilter)
+                ScopeFilterRow(
+                    selected = scopeFilter,
+                    onSelect = viewModel::setScopeFilter,
+                    showSharedChip = !data.isPersonalWorkspace
+                )
                 PeriodFilterRow(selected = periodFilter, onSelect = viewModel::setPeriodFilter)
             }
         }
@@ -275,5 +325,129 @@ fun ReportsScreen(
                 }
             }
         }
+
+        // Hidden Digital Numbers Toggle & Report Export
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showDigitalNumbers) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = s.showNumbersInReportLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Switch(
+                            checked = showDigitalNumbers,
+                            onCheckedChange = { showDigitalNumbers = it },
+                            modifier = Modifier.testTag("reports_show_numbers_switch")
+                        )
+                    }
+
+                    if (showDigitalNumbers) {
+                        HorizontalDivider()
+                        Text(
+                            text = s.digitalNumbersReportTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (accountsWithNumbers.isEmpty() && txWithNumbers.isEmpty()) {
+                            Text(
+                                text = s.noDigitalNumbersHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            accountsWithNumbers.forEach { accBal ->
+                                val typeLabel = s.accountTypeLabelFn(AccountType.fromWire(accBal.account.accountType))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${accBal.account.name} ($typeLabel)", fontWeight = FontWeight.Medium)
+                                        Text(
+                                            accBal.account.accountNumber,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Text(
+                                        MoneyFormatter.formatBdt(accBal.currentBalanceMinor, language),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            txWithNumbers.take(30).forEach { tx ->
+                                val catName = s.categoryNameByKey(tx.categoryId, categoryMap[tx.categoryId]?.name ?: tx.categoryId)
+                                val acc = accountMap[tx.accountId]
+                                val numText = listOfNotNull(
+                                    tx.referenceNumber.takeIf { it.isNotBlank() },
+                                    acc?.accountNumber?.takeIf { it.isNotBlank() }?.let { "${acc.name}: $it" }
+                                ).joinToString(" | ")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "$catName • ${MoneyFormatter.formatDate(tx.occurredAtMillis, language)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            numText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Text(
+                                        MoneyFormatter.formatBdt(tx.amountMinor, language),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { exportCsvLauncher.launch("Expense_Manager_Report.csv") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reports_export_csv_btn")
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(s.exportCsvBtn)
+                    }
+                }
+            }
+        }
     }
 }
+

@@ -134,38 +134,46 @@ fun BudgetScreen(
             }
         }
 
-        // Scope + Add button row
-        Row(
+        // Scope filter chips + full-width Add Budget button so text never wraps vertically
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 FilterChip(
                     selected = selectedVis == null,
                     onClick = { selectedVis = null },
-                    label = { Text(s.filterAll) }
+                    label = { Text(s.filterAll, maxLines = 1, softWrap = false) }
                 )
                 FilterChip(
                     selected = selectedVis == VisibilityScope.PERSONAL,
                     onClick = { selectedVis = VisibilityScope.PERSONAL },
-                    label = { Text(s.filterPersonal) }
+                    label = { Text(s.filterPersonal, maxLines = 1, softWrap = false) }
                 )
-                FilterChip(
-                    selected = selectedVis == VisibilityScope.SHARED,
-                    onClick = { selectedVis = VisibilityScope.SHARED },
-                    label = { Text(s.filterShared) }
-                )
+                if (!data.isPersonalWorkspace) {
+                    FilterChip(
+                        selected = selectedVis == VisibilityScope.SHARED,
+                        onClick = { selectedVis = VisibilityScope.SHARED },
+                        label = { Text(s.filterShared, maxLines = 1, softWrap = false) }
+                    )
+                }
             }
             OutlinedButton(
                 onClick = { showAddDialog = true },
-                modifier = Modifier.testTag("add_budget_button")
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("add_budget_button")
             ) {
                 Icon(Icons.Filled.Add, contentDescription = s.addBudgetBtn, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(4.dp))
-                Text(s.addBudgetBtn)
+                Spacer(Modifier.size(6.dp))
+                Text(s.addBudgetBtn, maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -365,17 +373,19 @@ private fun BudgetEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = vis == VisibilityScope.PERSONAL,
-                        onClick = { vis = VisibilityScope.PERSONAL },
-                        label = { Text(s.filterPersonal) }
-                    )
-                    FilterChip(
-                        selected = vis == VisibilityScope.SHARED,
-                        onClick = { vis = VisibilityScope.SHARED },
-                        label = { Text(s.filterShared) }
-                    )
+                if (!data.isPersonalWorkspace) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = vis == VisibilityScope.PERSONAL,
+                            onClick = { vis = VisibilityScope.PERSONAL },
+                            label = { Text(s.filterPersonal) }
+                        )
+                        FilterChip(
+                            selected = vis == VisibilityScope.SHARED,
+                            onClick = { vis = VisibilityScope.SHARED },
+                            label = { Text(s.filterShared) }
+                        )
+                    }
                 }
             }
         },

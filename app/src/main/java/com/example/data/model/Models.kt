@@ -101,6 +101,9 @@ data class Family(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+fun Family.isPersonalWorkspace(): Boolean =
+    id.startsWith("personal_") || inviteCode.isBlank()
+
 @Keep
 @IgnoreExtraProperties
 data class FamilyMember(
@@ -152,6 +155,7 @@ data class Account(
     val familyId: String = "",
     val name: String = "",
     val accountType: String = "cash",
+    val accountNumber: String = "",
     val openingBalanceMinor: Long = 0L,
     val currency: String = "BDT",
     val visibility: String = "shared",
@@ -196,6 +200,7 @@ data class TransactionRecord(
     val toAccountId: String? = null,
     val transferId: String? = null,
     val paymentMethod: String = "",
+    val referenceNumber: String = "",
     val occurredAtMillis: Long = 0L,
     val note: String = "",
     val visibility: String = "personal",
@@ -277,4 +282,81 @@ data class BackupPreview(
     val goalsCount: Int,
     val debtsCount: Int,
     val rawJson: String
+)
+
+enum class SplitEntryType(val wire: String) {
+    EXPENSE("expense"),
+    SETTLEMENT("settlement");
+
+    companion object {
+        fun fromWire(value: String?): SplitEntryType =
+            entries.firstOrNull { it.wire == value } ?: EXPENSE
+    }
+}
+
+enum class SplitMode(val wire: String) {
+    EQUAL("equal"),
+    CUSTOM("custom");
+
+    companion object {
+        fun fromWire(value: String?): SplitMode =
+            entries.firstOrNull { it.wire == value } ?: EQUAL
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SplitGroup(
+    @DocumentId val id: String = "",
+    val familyId: String = "",
+    val name: String = "",
+    val participantNames: List<String> = emptyList(),
+    val visibility: String = "shared",
+    val active: Boolean = true,
+    val createdBy: String = "",
+    val memberUids: List<String> = emptyList(),
+    val schemaVersion: Long = 1L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SplitExpense(
+    @DocumentId val id: String = "",
+    val familyId: String = "",
+    val groupId: String = "",
+    val entryType: String = "expense",
+    val title: String = "",
+    val amountMinor: Long = 0L,
+    val paidByName: String = "",
+    val payerNames: List<String> = emptyList(),
+    val payerAmountsMinor: List<Long> = emptyList(),
+    val participantNames: List<String> = emptyList(),
+    val participantSharesMinor: List<Long> = emptyList(),
+    val splitMode: String = "equal",
+    val occurredAtMillis: Long = 0L,
+    val note: String = "",
+    val visibility: String = "shared",
+    val deleted: Boolean = false,
+    val createdBy: String = "",
+    val memberUids: List<String> = emptyList(),
+    val schemaVersion: Long = 1L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class SplitMemberBalance(
+    val name: String,
+    val paidMinor: Long,
+    val shareMinor: Long,
+    val settlementPaidMinor: Long,
+    val settlementReceivedMinor: Long,
+    val netMinor: Long
+)
+
+data class SplitSettlementSuggestion(
+    val fromName: String,
+    val toName: String,
+    val amountMinor: Long
 )

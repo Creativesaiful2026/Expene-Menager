@@ -99,6 +99,12 @@ object MoneyFormatter {
         return if (language == AppLanguage.BN) toBengaliDigits(s) else s
     }
 
+    fun maskSensitiveNumber(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.length > 4) "•••• ${trimmed.takeLast(4)}" else "••••"
+    }
+
     private fun formatIndianGrouping(value: Long): String {
         val s = value.toString()
         if (s.length <= 3) return s

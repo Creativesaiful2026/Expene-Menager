@@ -3,15 +3,30 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,19 +45,32 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddHomeWork
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Handshake
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +95,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -78,13 +107,22 @@ import com.example.core.AppLanguage
 import com.example.core.CategoryDefaults
 import com.example.core.LocalStrings
 import com.example.core.MoneyFormatter
+import com.example.data.model.Account
 import com.example.data.model.AccountType
 import com.example.data.model.BackupPreview
 import com.example.data.model.DebtDirection
 import com.example.data.model.DebtRecord
+import com.example.data.model.Family
 import com.example.data.model.SavingsGoal
+import com.example.data.model.SplitExpense
 import com.example.data.model.VisibilityScope
+import com.example.data.model.isPersonalWorkspace
+import com.example.ui.components.BottomNavStylePicker
+import com.example.ui.components.HeroCardStylePicker
+import com.example.ui.theme.AppThemePalette
+import com.example.ui.theme.BottomNavStyle
 import com.example.ui.theme.ExpenseCoral
+import com.example.ui.theme.HeroCardStyle
 import com.example.ui.theme.IncomeGreen
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.WorkspaceData
@@ -95,10 +133,12 @@ enum class SettingsSubScreen {
     FAMILY,
     ACCOUNTS,
     CATEGORIES,
+    GROUP_SPLIT,
     SAVINGS,
     DEBTS,
     BACKUP,
-    TRASH
+    TRASH,
+    USER_GUIDE
 }
 
 @Composable
@@ -109,12 +149,26 @@ fun SettingsAndMoreScreen(
     userEmail: String,
     userPhotoUrl: String?,
     currentUserId: String,
+    allFamilies: List<Family> = emptyList(),
+    pendingJoinFamilyName: String? = null,
     language: AppLanguage,
     themeMode: ThemeMode,
+    themePalette: AppThemePalette,
+    heroCardStyle: HeroCardStyle = HeroCardStyle.GRADIENT_WAVE,
+    bottomNavStyle: BottomNavStyle = BottomNavStyle.SPOTLIGHT_GLOW,
     backupPreview: BackupPreview?,
     initialSubScreen: SettingsSubScreen = SettingsSubScreen.HUB,
     onChangeLanguage: (AppLanguage) -> Unit,
     onChangeTheme: (ThemeMode) -> Unit,
+    onChangeThemePalette: (AppThemePalette) -> Unit,
+    onChangeHeroCardStyle: (HeroCardStyle) -> Unit = {},
+    onChangeBottomNavStyle: (BottomNavStyle) -> Unit = {},
+    onSwitchFamily: (String) -> Unit = {},
+    onSwitchFamilyFromGroupSplit: (String) -> Unit = onSwitchFamily,
+    onSendJoinRequest: (String, (Boolean, String) -> Unit) -> Unit = { _, _ -> },
+    onCreateWorkspace: (String, (Boolean, String) -> Unit) -> Unit = { _, _ -> },
+    onPromoteGroupToShared: (String, String, List<String>, List<SplitExpense>, (Boolean, String) -> Unit) -> Unit = { _, _, _, _, _ -> },
+    onOpenPersonalWorkspace: ((Boolean, String) -> Unit) -> Unit = { _ -> },
     onRequestSignOut: () -> Unit
 ) {
     var subScreen by remember(initialSubScreen) { mutableStateOf(initialSubScreen) }
@@ -124,60 +178,106 @@ fun SettingsAndMoreScreen(
         BackHandler { subScreen = SettingsSubScreen.HUB }
     }
 
-    when (subScreen) {
-        SettingsSubScreen.HUB -> SettingsHub(
-            data = data,
-            userDisplayName = userDisplayName,
-            userEmail = userEmail,
-            userPhotoUrl = userPhotoUrl,
-            language = language,
-            themeMode = themeMode,
-            onNavigate = { subScreen = it },
-            onChangeLanguage = onChangeLanguage,
-            onChangeTheme = onChangeTheme,
-            onRequestSignOut = onRequestSignOut
-        )
-        SettingsSubScreen.FAMILY -> FamilySubScreen(
-            data = data,
-            viewModel = viewModel,
-            currentUserId = currentUserId,
-            onBack = { subScreen = SettingsSubScreen.HUB }
-        )
-        SettingsSubScreen.ACCOUNTS -> AccountsSubScreen(
-            data = data,
-            viewModel = viewModel,
-            language = language,
-            onBack = { subScreen = SettingsSubScreen.HUB }
-        )
-        SettingsSubScreen.CATEGORIES -> CategoriesSubScreen(
-            data = data,
-            viewModel = viewModel,
-            onBack = { subScreen = SettingsSubScreen.HUB }
-        )
-        SettingsSubScreen.SAVINGS -> SavingsSubScreen(
-            data = data,
-            viewModel = viewModel,
-            language = language,
-            onBack = { subScreen = SettingsSubScreen.HUB }
-        )
-        SettingsSubScreen.DEBTS -> DebtsSubScreen(
-            data = data,
-            viewModel = viewModel,
-            language = language,
-            onBack = { subScreen = SettingsSubScreen.HUB }
-        )
-        SettingsSubScreen.BACKUP -> BackupSubScreen(
-            data = data,
-            viewModel = viewModel,
-            backupPreview = backupPreview,
-            onBack = { subScreen = SettingsSubScreen.HUB }
-        )
-        SettingsSubScreen.TRASH -> TrashSubScreen(
-            data = data,
-            viewModel = viewModel,
-            language = language,
-            onBack = { subScreen = SettingsSubScreen.HUB }
-        )
+    AnimatedContent(
+        targetState = subScreen,
+        transitionSpec = {
+            val enteringSub = targetState != SettingsSubScreen.HUB
+            (slideInHorizontally(
+                animationSpec = tween(240, easing = FastOutSlowInEasing),
+                initialOffsetX = { fullWidth -> if (enteringSub) fullWidth / 5 else -fullWidth / 5 }
+            ) + fadeIn(tween(220))) togetherWith (slideOutHorizontally(
+                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                targetOffsetX = { fullWidth -> if (enteringSub) -fullWidth / 6 else fullWidth / 6 }
+            ) + fadeOut(tween(160)))
+        },
+        label = "settings_subscreen_transition"
+    ) { activeSub ->
+        when (activeSub) {
+            SettingsSubScreen.HUB -> SettingsHub(
+                data = data,
+                allFamiliesCount = allFamilies.size,
+                userDisplayName = userDisplayName,
+                userEmail = userEmail,
+                userPhotoUrl = userPhotoUrl,
+                language = language,
+                themeMode = themeMode,
+                themePalette = themePalette,
+                heroCardStyle = heroCardStyle,
+                bottomNavStyle = bottomNavStyle,
+                onNavigate = { subScreen = it },
+                onChangeLanguage = onChangeLanguage,
+                onChangeTheme = onChangeTheme,
+                onChangeThemePalette = onChangeThemePalette,
+                onChangeHeroCardStyle = onChangeHeroCardStyle,
+                onChangeBottomNavStyle = onChangeBottomNavStyle,
+                onRequestSignOut = onRequestSignOut
+            )
+            SettingsSubScreen.FAMILY -> FamilySubScreen(
+                data = data,
+                viewModel = viewModel,
+                currentUserId = currentUserId,
+                allFamilies = allFamilies,
+                pendingJoinFamilyName = pendingJoinFamilyName,
+                language = language,
+                onSwitchFamily = onSwitchFamily,
+                onSendJoinRequest = onSendJoinRequest,
+                onCreateWorkspace = onCreateWorkspace,
+                onOpenPersonalWorkspace = onOpenPersonalWorkspace,
+                onBack = { subScreen = SettingsSubScreen.HUB }
+            )
+            SettingsSubScreen.ACCOUNTS -> AccountsSubScreen(
+                data = data,
+                viewModel = viewModel,
+                language = language,
+                onBack = { subScreen = SettingsSubScreen.HUB }
+            )
+            SettingsSubScreen.CATEGORIES -> CategoriesSubScreen(
+                data = data,
+                viewModel = viewModel,
+                onBack = { subScreen = SettingsSubScreen.HUB }
+            )
+            SettingsSubScreen.GROUP_SPLIT -> GroupSplitScreen(
+                data = data,
+                viewModel = viewModel,
+                language = language,
+                userDisplayName = userDisplayName,
+                allFamilies = allFamilies,
+                pendingJoinFamilyName = pendingJoinFamilyName,
+                onSwitchFamily = onSwitchFamilyFromGroupSplit,
+                onSendJoinRequest = onSendJoinRequest,
+                onPromoteGroupToShared = onPromoteGroupToShared,
+                onBack = { subScreen = SettingsSubScreen.HUB }
+            )
+            SettingsSubScreen.SAVINGS -> SavingsSubScreen(
+                data = data,
+                viewModel = viewModel,
+                language = language,
+                onBack = { subScreen = SettingsSubScreen.HUB }
+            )
+            SettingsSubScreen.DEBTS -> DebtsSubScreen(
+                data = data,
+                viewModel = viewModel,
+                language = language,
+                onOpenGroupSplit = { subScreen = SettingsSubScreen.GROUP_SPLIT },
+                onBack = { subScreen = SettingsSubScreen.HUB }
+            )
+            SettingsSubScreen.BACKUP -> BackupSubScreen(
+                data = data,
+                viewModel = viewModel,
+                backupPreview = backupPreview,
+                onBack = { subScreen = SettingsSubScreen.HUB }
+            )
+            SettingsSubScreen.TRASH -> TrashSubScreen(
+                data = data,
+                viewModel = viewModel,
+                language = language,
+                onBack = { subScreen = SettingsSubScreen.HUB }
+            )
+            SettingsSubScreen.USER_GUIDE -> UserGuideScreen(
+                language = language,
+                onBack = { subScreen = SettingsSubScreen.HUB }
+            )
+        }
     }
 }
 
@@ -196,23 +296,31 @@ private fun SubScreenHeader(title: String, onBack: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsHub(
     data: WorkspaceData,
+    allFamiliesCount: Int,
     userDisplayName: String,
     userEmail: String,
     userPhotoUrl: String?,
     language: AppLanguage,
     themeMode: ThemeMode,
+    themePalette: AppThemePalette,
+    heroCardStyle: HeroCardStyle,
+    bottomNavStyle: BottomNavStyle,
     onNavigate: (SettingsSubScreen) -> Unit,
     onChangeLanguage: (AppLanguage) -> Unit,
     onChangeTheme: (ThemeMode) -> Unit,
+    onChangeThemePalette: (AppThemePalette) -> Unit,
+    onChangeHeroCardStyle: (HeroCardStyle) -> Unit,
+    onChangeBottomNavStyle: (BottomNavStyle) -> Unit,
     onRequestSignOut: () -> Unit
 ) {
     val s = LocalStrings.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Profile Card
@@ -255,14 +363,58 @@ private fun SettingsHub(
                             }
                         }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(userDisplayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(userEmail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            "${data.family.name} • ${if (data.isAdmin) s.roleAdmin else s.roleMember}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (data.isPersonalWorkspace) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Lock,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(12.dp),
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Text(
+                                            text = s.personalWorkspaceTitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = data.family.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Surface(
+                                    color = if (data.isAdmin) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (data.isAdmin) s.roleAdmin else s.roleMember,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (data.isAdmin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -275,13 +427,20 @@ private fun SettingsHub(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column {
-                    HubRow(Icons.Filled.Group, s.familyTitle, "${data.members.size}", "hub_family") { onNavigate(SettingsSubScreen.FAMILY) }
+                    val familyBadge = when {
+                        data.isPersonalWorkspace && allFamiliesCount <= 1 -> s.personalOnlyBadge
+                        allFamiliesCount > 1 -> "${data.members.size} • $allFamiliesCount"
+                        else -> "${data.members.size}"
+                    }
+                    HubRow(Icons.Filled.Group, s.familyTitle, familyBadge, "hub_family") { onNavigate(SettingsSubScreen.FAMILY) }
                     HubRow(Icons.Filled.AccountBalanceWallet, s.accountsTitle, "${data.accounts.count { it.account.active }}", "hub_accounts") { onNavigate(SettingsSubScreen.ACCOUNTS) }
                     HubRow(Icons.Filled.Category, s.categoriesTitle, "${data.categories.count { it.active }}", "hub_categories") { onNavigate(SettingsSubScreen.CATEGORIES) }
+                    HubRow(Icons.Filled.Restaurant, s.groupSplitTitle, "${data.splitGroups.size}", "hub_group_split") { onNavigate(SettingsSubScreen.GROUP_SPLIT) }
                     HubRow(Icons.Filled.Savings, s.savingsGoalsTitle, "${data.savingsGoals.size}", "hub_savings") { onNavigate(SettingsSubScreen.SAVINGS) }
                     HubRow(Icons.Filled.Handshake, s.debtsTitle, "${data.debts.count { !it.settled }}", "hub_debts") { onNavigate(SettingsSubScreen.DEBTS) }
                     HubRow(Icons.Filled.Backup, s.backupRestoreTitle, "JSON / CSV", "hub_backup") { onNavigate(SettingsSubScreen.BACKUP) }
                     HubRow(Icons.Filled.DeleteOutline, s.trashTitle, "${data.deletedTransactions.size}", "hub_trash") { onNavigate(SettingsSubScreen.TRASH) }
+                    HubRow(Icons.AutoMirrored.Filled.MenuBook, s.userGuideTitle, "?", "hub_user_guide") { onNavigate(SettingsSubScreen.USER_GUIDE) }
                 }
             }
         }
@@ -336,6 +495,75 @@ private fun SettingsHub(
                             label = { Text(s.themeDark) }
                         )
                     }
+
+                    Text(
+                        text = s.themeColorPaletteLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AppThemePalette.entries.forEach { pal ->
+                            val isSelected = pal == themePalette
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onChangeThemePalette(pal) },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(pal.swatchColor)
+                                            .border(
+                                                width = if (isSelected) 2.dp else 1.dp,
+                                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.6f),
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                label = { Text(if (language == AppLanguage.BN) pal.nameBn else pal.nameEn, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("palette_${pal.wire}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Card & Bottom Navigator Style Previews
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    HeroCardStylePicker(
+                        selected = heroCardStyle,
+                        language = language,
+                        onSelect = onChangeHeroCardStyle
+                    )
+                    BottomNavStylePicker(
+                        selected = bottomNavStyle,
+                        language = language,
+                        onSelect = onChangeBottomNavStyle
+                    )
                 }
             }
         }
@@ -381,15 +609,29 @@ private fun HubRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FamilySubScreen(
     data: WorkspaceData,
     viewModel: WorkspaceViewModel,
     currentUserId: String,
+    allFamilies: List<Family>,
+    pendingJoinFamilyName: String?,
+    language: AppLanguage,
+    onSwitchFamily: (String) -> Unit,
+    onSendJoinRequest: (String, (Boolean, String) -> Unit) -> Unit,
+    onCreateWorkspace: (String, (Boolean, String) -> Unit) -> Unit,
+    onOpenPersonalWorkspace: ((Boolean, String) -> Unit) -> Unit,
     onBack: () -> Unit
 ) {
     val s = LocalStrings.current
     val context = LocalContext.current
+    var inviteInput by remember { mutableStateOf("") }
+    var isSendingJoin by remember { mutableStateOf(false) }
+    var newFamilyName by remember { mutableStateOf("") }
+    var isCreatingFamily by remember { mutableStateOf(false) }
+    var isOpeningPersonal by remember { mutableStateOf(false) }
+    val hasPersonalWorkspace = remember(allFamilies) { allFamilies.any { it.isPersonalWorkspace() } }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SubScreenHeader(s.familyTitle, onBack)
@@ -397,34 +639,406 @@ private fun FamilySubScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Top Status Card: Personal Account Mode (No Role) OR Shared Family Card
             item {
-                Card(shape = RoundedCornerShape(18.dp)) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(s.familyCodeLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            text = data.family.inviteCode.ifBlank { "—" },
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("InviteCode", data.family.inviteCode))
-                                Toast.makeText(context, data.family.inviteCode, Toast.LENGTH_SHORT).show()
-                            }) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text(s.copyCode)
+                if (data.isPersonalWorkspace) {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = s.personalModeCardTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
-                            if (data.isAdmin) {
-                                OutlinedButton(onClick = { viewModel.regenerateInviteCode(data.family) }) {
-                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.size(6.dp))
-                                    Text(s.regenerateCode)
+                            Text(
+                                text = s.personalModeCardDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    Card(shape = RoundedCornerShape(18.dp)) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = data.family.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(
+                                    color = if (data.isAdmin) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (data.isAdmin) Icons.Filled.AdminPanelSettings else Icons.Filled.Person,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = if (data.isAdmin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Text(
+                                            text = if (data.family.ownerId == currentUserId) s.roleOwner else if (data.isAdmin) s.roleAdmin else s.roleMember,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (data.isAdmin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                            Text(s.familyCodeLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = data.family.inviteCode.ifBlank { "—" },
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = if (data.family.inviteCode.isNotBlank()) {
+                                    Modifier.clickable {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("InviteCode", data.family.inviteCode))
+                                        Toast.makeText(context, data.family.inviteCode, Toast.LENGTH_SHORT).show()
+                                    }
+                                } else Modifier
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (data.family.inviteCode.isNotBlank()) {
+                                    Button(
+                                        onClick = {
+                                            val inviteMsg = s.shareInviteCodeMessage(data.family.name, data.family.inviteCode)
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, inviteMsg)
+                                            }
+                                            context.startActivity(Intent.createChooser(sendIntent, s.shareInviteCodeBtn))
+                                        },
+                                        modifier = Modifier.testTag("family_share_invite_code_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text(s.shareInviteCodeBtn)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("InviteCode", data.family.inviteCode))
+                                            Toast.makeText(context, data.family.inviteCode, Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.testTag("family_copy_invite_code_btn")
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text(s.copyCode)
+                                    }
+                                }
+                                if (data.isAdmin) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.regenerateInviteCode(data.family) },
+                                        modifier = Modifier.testTag("family_regenerate_invite_code_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text(s.regenerateCode)
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Switch between user's workspaces (Personal & any Shared Families)
+            if (allFamilies.size > 1 || (!data.isPersonalWorkspace && !hasPersonalWorkspace)) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text(s.myFamiliesTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            }
+                            allFamilies.forEach { fam ->
+                                val isCurrent = fam.id == data.family.id
+                                val isFamPersonal = fam.isPersonalWorkspace()
+                                val roleInFam = when {
+                                    isFamPersonal -> s.personalOnlyBadge
+                                    fam.ownerId == currentUserId -> s.roleOwner
+                                    currentUserId in fam.adminUids -> s.roleAdmin
+                                    else -> s.roleMember
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isFamPersonal) s.personalWorkspaceTitle else fam.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(roleInFam, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                        if (isCurrent) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = s.currentWorkspaceBadge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = { onSwitchFamily(fam.id) },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(s.switchBtn)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (!data.isPersonalWorkspace && !hasPersonalWorkspace) {
+                                OutlinedButton(
+                                    onClick = {
+                                        isOpeningPersonal = true
+                                        onOpenPersonalWorkspace { ok, msg ->
+                                            isOpeningPersonal = false
+                                            if (!ok) viewModel.showFeedback(msg)
+                                        }
+                                    },
+                                    enabled = !isOpeningPersonal,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("open_personal_workspace_btn")
+                                ) {
+                                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(s.switchToPersonalBtn)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Join Another Family as Member using Invite Code
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.GroupAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(s.joinAnotherFamilyTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = s.joinAnotherFamilyHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!pendingJoinFamilyName.isNullOrBlank()) {
+                            Surface(
+                                color = IncomeGreen.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "${s.pendingRequestTitle}: $pendingJoinFamilyName",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = inviteInput,
+                            onValueChange = { inviteInput = it.uppercase() },
+                            label = { Text(s.inviteCodeLabel) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("family_subscreen_join_code_input")
+                        )
+                        Button(
+                            onClick = {
+                                isSendingJoin = true
+                                onSendJoinRequest(inviteInput) { ok, info ->
+                                    isSendingJoin = false
+                                    if (ok) {
+                                        inviteInput = ""
+                                        viewModel.showFeedback("${s.joinRequestSent} ($info)")
+                                    } else {
+                                        viewModel.showFeedback(info)
+                                    }
+                                }
+                            },
+                            enabled = !isSendingJoin && inviteInput.trim().length >= 4,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("family_subscreen_send_join_btn")
+                        ) {
+                            Text(s.sendJoinRequestBtn)
+                        }
+                    }
+                }
+            }
+
+            // Optional: Create a New Shared Family Workspace (only if user wants to invite others)
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.AddHomeWork, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Text(s.createSharedFamilyOptionalTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = s.createSharedFamilyOptionalHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = newFamilyName,
+                            onValueChange = { newFamilyName = it },
+                            label = { Text(s.workspaceNameLabel) },
+                            placeholder = { Text(if (language == AppLanguage.BN) "যেমন: আমাদের পরিবার" else "e.g., Rahman Family") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("family_subscreen_create_name_input")
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                isCreatingFamily = true
+                                onCreateWorkspace(newFamilyName) { ok, msg ->
+                                    isCreatingFamily = false
+                                    if (ok) {
+                                        newFamilyName = ""
+                                    } else {
+                                        viewModel.showFeedback(msg)
+                                    }
+                                }
+                            },
+                            enabled = !isCreatingFamily && newFamilyName.isNotBlank(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("family_subscreen_create_family_btn")
+                        ) {
+                            Text(s.createWorkspaceBtn)
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = s.familyCodeHowItWorksTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Text(
+                            text = s.familyCodeHowItWorksBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
                     }
                 }
             }
@@ -454,28 +1068,46 @@ private fun FamilySubScreen(
                 }
             }
 
-            item {
-                Text(s.membersTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            }
-            items(data.members, key = { it.userId }) { member ->
-                Card(shape = RoundedCornerShape(14.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(member.displayName, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                if (member.role == "admin") s.roleAdmin else s.roleMember,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        if (data.isAdmin && member.userId != data.family.ownerId && member.userId != currentUserId) {
-                            TextButton(onClick = { viewModel.removeMember(data.family, member.userId) }) {
-                                Text(s.removeBtn, color = ExpenseCoral)
+            if (!data.isPersonalWorkspace) {
+                item {
+                    Text(s.membersTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+                items(data.members, key = { it.userId }) { member ->
+                    val isOwnerMember = member.userId == data.family.ownerId
+                    val isMemberAdmin = isOwnerMember || member.role == "admin" || member.userId in data.family.adminUids
+                    val canManageMember = data.isAdmin && !isOwnerMember && member.userId != currentUserId
+                    Card(shape = RoundedCornerShape(14.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(member.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = when {
+                                        isOwnerMember -> s.roleOwner
+                                        isMemberAdmin -> s.roleAdmin
+                                        else -> s.roleMember
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isMemberAdmin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            if (data.family.ownerId == currentUserId && canManageMember) {
+                                TextButton(onClick = {
+                                    viewModel.updateMemberRole(data.family, member.userId, makeAdmin = !isMemberAdmin)
+                                }) {
+                                    Text(if (isMemberAdmin) s.makeMemberBtn else s.makeAdminBtn)
+                                }
+                            }
+                            if (canManageMember) {
+                                TextButton(onClick = { viewModel.removeMember(data.family, member.userId) }) {
+                                    Text(s.removeBtn, color = ExpenseCoral)
+                                }
                             }
                         }
                     }
@@ -494,18 +1126,45 @@ private fun AccountsSubScreen(
 ) {
     val s = LocalStrings.current
     var showAdd by remember { mutableStateOf(false) }
+    var editingAccount by remember { mutableStateOf<Account?>(null) }
 
-    if (showAdd) {
-        var name by remember { mutableStateOf("") }
-        var openingText by remember { mutableStateOf("0") }
-        var accType by remember { mutableStateOf(AccountType.CASH) }
-        var vis by remember { mutableStateOf(VisibilityScope.SHARED) }
+    if (showAdd || editingAccount != null) {
+        val initial = editingAccount
+        var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
+        var openingText by remember(initial) {
+            mutableStateOf(
+                if (initial != null) MoneyFormatter.minorToEditableString(initial.openingBalanceMinor) else "0"
+            )
+        }
+        var accType by remember(initial) {
+            mutableStateOf(AccountType.fromWire(initial?.accountType))
+        }
+        var vis by remember(initial) {
+            mutableStateOf(VisibilityScope.fromWire(initial?.visibility))
+        }
+        var accountNumber by remember(initial) { mutableStateOf(initial?.accountNumber.orEmpty()) }
         AlertDialog(
-            onDismissRequest = { showAdd = false },
-            title = { Text(s.addAccountBtn) },
+            onDismissRequest = {
+                showAdd = false
+                editingAccount = null
+            },
+            title = { Text(if (initial == null) s.addAccountBtn else initial.name) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(s.accountLabel) }, singleLine = true)
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(s.accountLabel) },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = accountNumber,
+                        onValueChange = { accountNumber = it.take(40) },
+                        label = { Text(s.digitalNumberLabel) },
+                        supportingText = { Text(s.digitalNumberHint) },
+                        singleLine = true,
+                        modifier = Modifier.testTag("account_number_input")
+                    )
                     OutlinedTextField(
                         value = openingText,
                         onValueChange = { openingText = it },
@@ -518,9 +1177,11 @@ private fun AccountsSubScreen(
                             FilterChip(selected = accType == t, onClick = { accType = t }, label = { Text(s.accountTypeLabelFn(t)) })
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = vis == VisibilityScope.PERSONAL, onClick = { vis = VisibilityScope.PERSONAL }, label = { Text(s.filterPersonal) })
-                        FilterChip(selected = vis == VisibilityScope.SHARED, onClick = { vis = VisibilityScope.SHARED }, label = { Text(s.filterShared) })
+                    if (!data.isPersonalWorkspace) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = vis == VisibilityScope.PERSONAL, onClick = { vis = VisibilityScope.PERSONAL }, label = { Text(s.filterPersonal) })
+                            FilterChip(selected = vis == VisibilityScope.SHARED, onClick = { vis = VisibilityScope.SHARED }, label = { Text(s.filterShared) })
+                        }
                     }
                 }
             },
@@ -528,12 +1189,27 @@ private fun AccountsSubScreen(
                 Button(onClick = {
                     val bal = MoneyFormatter.parseBdtToMinor(openingText) ?: 0L
                     if (name.isNotBlank()) {
-                        viewModel.saveAccount(data.family, null, name, accType, bal, vis)
+                        viewModel.saveAccount(
+                            family = data.family,
+                            existingId = initial?.id,
+                            name = name,
+                            type = accType,
+                            openingBalanceMinor = bal,
+                            visibility = vis,
+                            active = initial?.active ?: true,
+                            accountNumber = accountNumber
+                        )
                         showAdd = false
+                        editingAccount = null
                     }
                 }) { Text(s.saveBtn) }
             },
-            dismissButton = { TextButton(onClick = { showAdd = false }) { Text(s.cancelBtn) } }
+            dismissButton = {
+                TextButton(onClick = {
+                    showAdd = false
+                    editingAccount = null
+                }) { Text(s.cancelBtn) }
+            }
         )
     }
 
@@ -541,14 +1217,24 @@ private fun AccountsSubScreen(
         SubScreenHeader(s.accountsTitle, onBack)
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                Button(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        editingAccount = null
+                        showAdd = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(Modifier.size(6.dp))
                     Text(s.addAccountBtn)
                 }
             }
             items(data.accounts, key = { it.account.id }) { accBal ->
-                Card(shape = RoundedCornerShape(14.dp)) {
+                val maskedNum = MoneyFormatter.maskSensitiveNumber(accBal.account.accountNumber)
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.clickable { editingAccount = accBal.account }
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -556,7 +1242,36 @@ private fun AccountsSubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(accBal.account.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(accBal.account.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Icon(
+                                    Icons.Filled.Edit,
+                                    contentDescription = s.accountLabel,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            if (maskedNum.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = maskedNum,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             Text(
                                 "${s.currentBalanceLabel}: ${MoneyFormatter.formatBdt(accBal.currentBalanceMinor, language)}",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -567,13 +1282,14 @@ private fun AccountsSubScreen(
                             checked = accBal.account.active,
                             onCheckedChange = { active ->
                                 viewModel.saveAccount(
-                                    data.family,
-                                    accBal.account.id,
-                                    accBal.account.name,
-                                    AccountType.fromWire(accBal.account.accountType),
-                                    accBal.account.openingBalanceMinor,
-                                    VisibilityScope.fromWire(accBal.account.visibility),
-                                    active
+                                    family = data.family,
+                                    existingId = accBal.account.id,
+                                    name = accBal.account.name,
+                                    type = AccountType.fromWire(accBal.account.accountType),
+                                    openingBalanceMinor = accBal.account.openingBalanceMinor,
+                                    visibility = VisibilityScope.fromWire(accBal.account.visibility),
+                                    active = active,
+                                    accountNumber = accBal.account.accountNumber
                                 )
                             }
                         )
@@ -615,7 +1331,7 @@ private fun CategoriesSubScreen(
                             data.family, null, name, catType,
                             if (catType == "income") "wallet" else "category",
                             if (catType == "income") "#059669" else "#0B6E4F",
-                            VisibilityScope.SHARED
+                            if (data.isPersonalWorkspace) VisibilityScope.PERSONAL else VisibilityScope.SHARED
                         )
                         showAdd = false
                     }
@@ -705,9 +1421,11 @@ private fun SavingsSubScreen(
                         label = { Text(s.savedAmountLabel) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = vis == VisibilityScope.PERSONAL, onClick = { vis = VisibilityScope.PERSONAL }, label = { Text(s.filterPersonal) })
-                        FilterChip(selected = vis == VisibilityScope.SHARED, onClick = { vis = VisibilityScope.SHARED }, label = { Text(s.filterShared) })
+                    if (!data.isPersonalWorkspace) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = vis == VisibilityScope.PERSONAL, onClick = { vis = VisibilityScope.PERSONAL }, label = { Text(s.filterPersonal) })
+                            FilterChip(selected = vis == VisibilityScope.SHARED, onClick = { vis = VisibilityScope.SHARED }, label = { Text(s.filterShared) })
+                        }
                     }
                 }
             },
@@ -794,6 +1512,7 @@ private fun DebtsSubScreen(
     data: WorkspaceData,
     viewModel: WorkspaceViewModel,
     language: AppLanguage,
+    onOpenGroupSplit: () -> Unit,
     onBack: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -865,10 +1584,17 @@ private fun DebtsSubScreen(
         SubScreenHeader(s.debtsTitle, onBack)
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Button(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.size(6.dp))
-                    Text(s.addDebtBtn)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text(s.addDebtBtn)
+                    }
+                    OutlinedButton(onClick = onOpenGroupSplit, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.Restaurant, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(s.groupSplitTitle)
+                    }
                 }
             }
             items(data.debts, key = { it.id }) { debt ->
@@ -916,6 +1642,7 @@ private fun BackupSubScreen(
 ) {
     val s = LocalStrings.current
     val context = LocalContext.current
+    var includeNumbersInCsv by remember { mutableStateOf(false) }
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -936,7 +1663,7 @@ private fun BackupSubScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             try {
-                val csv = viewModel.buildCsvExport(data)
+                val csv = viewModel.buildCsvExport(data, includeNumbers = includeNumbersInCsv)
                 context.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
                 Toast.makeText(context, "CSV Saved", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
@@ -996,6 +1723,23 @@ private fun BackupSubScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.padding(14.dp)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = s.includeNumbersInCsvLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                Switch(
+                    checked = includeNumbersInCsv,
+                    onCheckedChange = { includeNumbersInCsv = it },
+                    modifier = Modifier.testTag("backup_csv_numbers_switch")
                 )
             }
 
